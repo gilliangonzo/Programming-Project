@@ -1,0 +1,113 @@
+"""Deterministic mono effects, with no external codecs or sample packs."""
+
+import wave
+
+import numpy as np
+
+RATE = 24000
+DURATIONS = {
+    "ambience_drone": 12,
+    "footstep_wood": 0.36,
+    "flashlight_click": 0.14,
+    "yob_step": 1.16,
+    "gingerbread_step": 0.26,
+    "ornament_shatter": 1.09,
+    "heartbeat": 0.86,
+    "task_tick": 0.2,
+    "task_complete": 2.3,
+    "jumpscare": 1.48,
+    "exit_alarm": 4,
+}
+
+
+def synth(name):
+    rng = np.random.default_rng(list(DURATIONS).index(name))
+    t = np.arange(round(RATE * DURATIONS[name])) / RATE
+    noise = rng.normal(size=len(t))
+
+    def tone(freq):
+        return np.sin(2 * np.pi * freq * t)
+
+    def env(rate, delay=0):
+        u = np.maximum(t - delay, 0)
+        return (1 - np.exp(-1200 * u)) * np.exp(-rate * u)
+
+    def bell(f):
+        return tone(f) + 0.43 * tone(f * 2.013) + 0.19 * tone(f * 4.37)
+
+    if name == "ambience_drone":
+        freq = np.fft.rfftfreq(len(t), 1 / RATE)
+        wind = np.fft.irfft(np.fft.rfft(noise) * np.exp(-(((freq - 350) / 145) ** 2)))
+        s = (
+            0.44 * tone(43)
+            + 0.28 * tone(43.5)
+            + 0.14 * tone(87)
+            + wind * (1 + 0.67 * tone(0.25))
+            + 0.043 * tone(623.25) * tone(1 / 6)
+        )
+    elif name == "footstep_wood":
+        s = (tone(106) + 0.49 * tone(211) + 0.38 * noise) * env(23) + 0.17 * tone(
+            518 + 113 * t
+        ) * env(15, 0.056)
+    elif name == "flashlight_click":
+        s = (noise + tone(1440)) * env(143) + (noise + tone(755)) * env(98, 0.046)
+    elif name == "yob_step":
+        s = (tone(57 + 35 * np.exp(-14 * t)) + 0.43 * tone(91) + 0.2 * noise) * env(
+            6
+        ) + 0.095 * np.tanh(bell(1583) + bell(1670)) * env(4, 0.084)
+    elif name == "gingerbread_step":
+        s = (noise + 0.8 * tone(725)) * env(59) + (noise + tone(932)) * env(62, 0.094)
+    elif name == "ornament_shatter":
+        s = np.diff(noise, prepend=0) * env(22)
+        for _ in range(29):
+            s += (
+                0.33
+                * tone(rng.uniform(1750, 9250))
+                * env(rng.uniform(7, 26), rng.exponential(0.105))
+            )
+    elif name == "heartbeat":
+        s = tone(56) * env(18) + 0.68 * tone(67) * env(21, 0.205)
+    elif name == "task_tick":
+        s = (noise + tone(403)) * env(78) + 0.55 * tone(1770) * env(33, 0.042)
+    elif name == "jumpscare":
+        s = np.tanh(
+            sum(tone(f - 13 * t) for f in (58, 94, 177, 188, 293, 815)) + 0.51 * noise
+        ) * env(2.7)
+    else:
+        notes = (
+            (659, 988, 784) if name == "task_complete" else (659, 644, 988, 784, 740, 494, 622, 466)
+        )
+        s = sum(bell(f + 2.6 * tone(4.5)) * env(3.8, i * 0.42) for i, f in enumerate(notes))
+    if name != "ambience_drone":
+        s *= np.clip((t[-1] - t) * 40, 0, 1)
+    return (s * (29500 / np.max(np.abs(s)))).astype("<i2")
+
+
+def library(directory):
+    cache = directory / "_synth"
+    cache.mkdir(parents=True, exist_ok=True)
+    legacy = {
+        "footstep_wood": "footsteps",
+        "yob_step": "yob_steps",
+        "gingerbread_step": "gingerbread_taps",
+    }
+    for name in DURATIONS:
+        custom = next(
+            (
+                p
+                for key in (name, legacy.get(name, name))
+                for ext in (".ogg", ".wav")
+                if (p := directory / (key + ext)).is_file()
+            ),
+            None,
+        )
+        if custom:
+            yield name, custom
+            continue
+        path = cache / (name + ".wav")
+        if not path.exists():
+            samples = synth(name)
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((1, 2, RATE, len(samples), "NONE", ""))
+                wav.writeframes(samples.tobytes())
+        yield name, path

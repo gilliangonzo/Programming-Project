@@ -1,15 +1,15 @@
-from math import dist
 import logging
+from math import dist
 
 import gltf
 from panda3d.core import NodePath, Vec3
 
-from graphics.geometry import box_mesh, surface
-from systems.navigation import clear_view, Routes
+from entities.rig import Rig
+from systems.navigation import Routes, clear_view
 
 
 class Enemy:
-    cone_limit = .35
+    cone_limit = 0.35
     reaction = 0
     task_buffer = 0
 
@@ -25,10 +25,10 @@ class Enemy:
         if model.is_file():
             try:
                 NodePath(gltf.load_model(str(model))).reparent_to(self.node)
-            except Exception as error:
-                logging.warning("Enemy model %s unavailable: %s", model, error)
+            except (OSError, ValueError, RuntimeError, KeyError, IndexError) as error:
+                logging.getLogger(__name__).warning("Enemy model %s unavailable: %s", model, error)
         if not self.node.get_num_children():
-            self.build()
+            self.rig = Rig(self.node, self.kind == "the_yob")
         self.reset()
 
     def reset(self):
@@ -40,7 +40,7 @@ class Enemy:
         self.search = self.step = self.clock = 0
         self.zone = self.destination = None
         self.witnessed = False
-        self.spotted = 0
+        self.spotted = self.stun = self.phase = self.lure = 0
         self.path = []
         self.replan = 0
 
@@ -51,18 +51,29 @@ class Enemy:
         return self.sight
 
     def sees(self, point, eye, flashlight_on=True, crouched=False):
-        delta = Vec3(point[0]-self.node.get_x(), point[1]-self.node.get_y(), 0)
+        delta = Vec3(point[0] - self.node.get_x(), point[1] - self.node.get_y(), 0)
         if delta.length() > self.sight_range(flashlight_on, crouched):
             return False
-        if delta.length() and self.node.get_quat().get_forward().dot(delta.normalized()) < self.cone_limit:
+        if (
+            delta.length()
+            and self.node.get_quat().get_forward().dot(delta.normalized()) < self.cone_limit
+        ):
             return False
-        return clear_view(self.floor.collision.bounds,
-                          (*self.node.get_pos().xy, self.eye_height), (*point, eye))
+        return clear_view(
+            self.floor.collision.bounds, (*self.node.get_pos().xy, self.eye_height), (*point, eye)
+        )
 
     def update(self, dt, player, zone, noises, audio):
         self.clock += dt
         pos = tuple(self.node.get_pos().xy)
         point = tuple(player.body.get_pos().xy)
+        if hasattr(self, "rig"):
+            self.rig.pose(self.clock, self.phase, player, self.state == "CHASE", self.stun > 0)
+        if self.stun > 0:
+            self.stun = max(0, self.stun - dt)
+            self.spotted = 0
+            self.state, self.search = "SEARCH", 3.5
+            return False
         visible = self.sees(point, player.eye, player.flashlight_on, player.crouched)
         if zone != self.zone:
             self.zone = zone
@@ -71,24 +82,52 @@ class Enemy:
         tracking = visible and not protected
         self.spotted = self.spotted + dt if tracking else 0
         noticed = tracking and self.spotted >= self.reaction - 1e-8
-        heard = next((p for p, radius in reversed(noises)
-                      if dist(pos, p) <= radius*self.hearing), None)
-        if noticed:
+        lure = next((p for p, r in reversed(noises) if r == 14 and dist(pos, p) <= r), None)
+        self.lure = max(0, self.lure - dt)
+        heard = next(
+            (p for p, radius in reversed(noises) if dist(pos, p) <= radius * self.hearing), None
+        )
+        if lure:
+            self.lure = 2.4
+            self.state, self.target = "INVESTIGATE", lure
+        if self.lure:
+            tracking = noticed = False
+            self.spotted = 0
+        elif noticed:
             self.state, self.target = "CHASE", point
-        elif heard and not protected:
+        elif heard and (not protected or heard != point):
             self.state, self.target = "INVESTIGATE", heard
         elif self.state == "CHASE":
-            self.state, self.search = "SEARCH", 4
+            self.state, self.search = "SEARCH", 3.5
         elif self.state == "SEARCH":
             self.search -= dt
             if self.search <= 0:
                 self.state = "PATROL"
-                self.index = min(range(len(self.route)), key=lambda i: dist(pos, self.route[i]))
-        if self.state in ("SEARCH", "INVESTIGATE") and self.near_task(self.target):
-            self.target = min((p for p in self.routes.links if not self.near_task(p)),
-                              key=lambda p: dist(p, self.target))
+
+                def room(p):
+                    return next(
+                        (
+                            r["id"]
+                            for r in self.floor.spec["rooms"]
+                            if r["x"] < p[0] < r["x"] + r["width"]
+                            and r["y"] < p[1] < r["y"] + r["depth"]
+                        ),
+                        None,
+                    )
+
+                choices = [i for i, p in enumerate(self.route) if room(p) and room(p) != room(pos)]
+                self.index = min(choices, key=lambda i: dist(pos, self.route[i]))
+        if (
+            self.state in ("SEARCH", "INVESTIGATE")
+            and not self.lure
+            and self.near_task(self.target)
+        ):
+            self.target = min(
+                (p for p in self.routes.links if not self.near_task(p)),
+                key=lambda p: dist(p, self.target),
+            )
         if self.state == "PATROL":
-            if dist(pos, self.route[self.index]) < .14:
+            if dist(pos, self.route[self.index]) < 0.14:
                 self.index = (self.index + 1) % len(self.route)
             self.target = self.route[self.index]
 
@@ -96,52 +135,47 @@ class Enemy:
         if self.destination != self.target and (self.replan <= 0 or not self.path):
             self.path = self.routes.path(pos, self.target)
             self.destination = self.target
-            self.replan = .18
-        while self.path and dist(self.path[0], pos) < .075:
+            self.replan = 0.18
+        while self.path and dist(self.path[0], pos) < 0.075:
             self.path.popleft()
         if tracking and not noticed:
             # Face the player during the reaction window instead of rushing a task noise.
-            if dist(pos, point) > .001:
+            if dist(pos, point) > 0.001:
                 self.node.look_at(*point, 0)
         elif self.path:
             goal = self.path[0]
-            direction = Vec3(goal[0]-pos[0], goal[1]-pos[1], 0)
+            direction = Vec3(goal[0] - pos[0], goal[1] - pos[1], 0)
             speed = self.chase_speed() if self.state == "CHASE" else self.walk
-            motion = direction.normalized() * min(direction.length(), speed*dt)
+            motion = direction.normalized() * min(direction.length(), speed * dt)
             x, y = self.floor.collision.slide(*pos, 0, motion.x, motion.y, self.height, self.radius)
             self.node.look_at(*goal, 0)
             self.node.set_pos(x, y, 0)
+            self.phase += 3.14159 * dist(pos, (x, y)) / self.stride
             self.step -= dist(pos, (x, y))
             if self.step <= 0:
                 audio.play(self.sound, self.node)
                 self.step = self.stride
         elif self.state == "INVESTIGATE":
-            self.state, self.search = "SEARCH", 4
+            self.state, self.search = "SEARCH", 3.5
         elif self.state == "SEARCH":
-            self.node.set_h(self.node.get_h() + 100*dt)
-        reach = .6 if self.witnessed else .06
+            self.node.set_h(self.node.get_h() + 100 * dt)
+        reach = 0.6 if self.witnessed else 0.06
         close = dist(self.node.get_pos().xy, point) <= self.radius + player.radius + reach
-        return close and not protected and clear_view(
-            self.floor.collision.bounds, (*self.node.get_pos().xy, .55), (*point, .55))
+        return (
+            close
+            and (noticed or self.witnessed or not self.reaction)
+            and not protected
+            and clear_view(
+                self.floor.collision.bounds, (*self.node.get_pos().xy, 0.55), (*point, 0.55)
+            )
+        )
 
 
 class Yob(Enemy):
     eye_height = 1.75
     kind = "the_yob"
-    hearing, sight, walk, stride = 1, 8, 1.15, .85
-    sound = "yob_steps"
+    hearing, sight, walk, stride = 1, 8, 1.15, 0.85
+    sound = "yob_step"
 
     def chase_speed(self):
         return 2.45
-
-    def build(self):
-        coat = surface("Oxblood", (.22, .014, .018), .88)
-        black = surface("Coal", (.017, .012, .014), .8)
-        trim = surface("Fur", (.47, .34, .22), .98)
-        box_mesh(self.node, "coat", (0, 0, .87), (.79, .55, 1.27), coat)
-        box_mesh(self.node, "collar", (0, 0, 1.49), (.87, .61, .14), trim)
-        box_mesh(self.node, "hood", (0, 0, 1.74), (.51, .49, .42), coat)
-        box_mesh(self.node, "mask", (0, .247, 1.73), (.38, .035, .25), black)
-        for side in (-1, 1):
-            box_mesh(self.node, "boot", (.21*side, 0, .14), (.24, .43, .28), black)
-            box_mesh(self.node, "sleeve", (.44*side, 0, 1.05), (.18, .4, .83), coat)

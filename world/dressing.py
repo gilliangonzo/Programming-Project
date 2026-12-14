@@ -1,0 +1,284 @@
+from math import cos, sin, tau
+from random import Random
+
+from panda3d.core import BitMask32
+
+from graphics.geometry import box_mesh as box
+from graphics.geometry import oval, rod, surface, turn
+
+gold = surface("Tarnished brass", (0.58, 0.29, 0.065), 0.32, metallic=0.72)
+cream = surface("Sugar", (0.74, 0.57, 0.35), 0.48)
+coal = surface("Char", (0.016, 0.011, 0.012), 0.94)
+fir = surface("Pine", (0.024, 0.069, 0.047), 0.88)
+red = surface("Wine", (0.32, 0.013, 0.023), 0.52)
+fire = surface("Flame", (0.95, 0.25, 0.02), 0.45, emission=(4, 0.61, 0.075))
+stop = surface("Locked", (0.4, 0.01, 0.01), 0.4, emission=(0.8, 0.012, 0.006))
+go = surface("Ready", (0.05, 0.5, 0.16), 0.35, emission=(0.08, 3, 0.58))
+
+
+class Dressing:
+    def __init__(self, floor):
+        self.floor = floor
+        self.static = floor.visuals
+        self.live = floor.root.attach_new_node("fixtures")
+        self.iron = floor.surfaces["metal"]
+        self.wood = floor.surfaces["wood"]
+        self.rng = Random(43)
+        self.status = []
+        self.tree = []
+        self.fuses = []
+        self.embers = []
+
+    def trim(self, x, y, vertical, door):
+        p = self.static.attach_new_node("molding")
+        p.set_pos(x, y, 0)
+        p.set_h(90 if vertical else 0)
+        for offset, w in ((-1.35, 1.3), (1.35, 1.3)) if door else ((0, 4),):
+            for z, d, h, mat in (
+                (0.105, 0.4, 0.21, self.wood),
+                (0.22, 0.43, 0.035, gold),
+                (0.255, 0.38, 0.04, self.wood),
+                (3.29, 0.47, 0.22, self.wood),
+                (3.13, 0.38, 0.075, self.wood),
+            ):
+                box(p, "rail", (offset, 0, z), (w, d, h), mat)
+        if not door:
+            return
+        for side in (-1, 1):
+            box(p, "post", (side * 0.81, 0, 1.23), (0.22, 0.49, 2.46), self.wood)
+            for z in (0.22, 2.25):
+                box(p, "band", (0.81 * side, 0, z), (0.25, 0.51, 0.12), gold)
+            box(p, "inlay", (0.77 * side, 0, 1.22), (0.027, 0.51, 1.96), gold)
+        box(p, "lintel", (0, 0, 2.54), (1.98, 0.54, 0.28), self.wood)
+        for i in range(23):
+            oval(
+                p,
+                ((i - 11) * 0.082, 0, 2.64),
+                (0.11, 0.308, self.rng.uniform(0.07, 0.26)),
+                cream,
+                8,
+            )
+
+    def exit(self, p):
+        if not self.floor.place_model("front_exit", 0, 2, 0, 90, p):
+            for i in range(7):
+                box(p, "plank", (0.07, 1.4 + 0.2 * i, 1.2), (0.19, 0.194, 2.4), self.wood)
+            for z in (0.32, 1.16, 1.88):
+                box(p, "bar", (0.2, 2, z), (0.1, 1.61, 0.145), self.iron)
+                for y in (1.33, 1.52, 2.48, 2.67):
+                    oval(p, (0.26, y, z), (0.02, 0.031, 0.031), gold)
+            box(p, "lock", (0.25, 2, 1.15), (0.125, 0.25, 0.34), gold)
+            oval(p, (0.32, 2, 1.15), (0.01, 0.046, 0.077), coal)
+        p.flatten_strong()
+        for i in range(3):
+            y = 1.68 + 0.32 * i
+            oval(self.static, (0.285, y, 2.51), (0.063, 0.126, 0.126), gold)
+            self.status.append(oval(self.live, (0.34, y, 2.51), (0.065, 0.092, 0.092), stop))
+
+    def rooms(self):
+        p = self.static
+        rod(p, (3.51, 2.55, 1.594), (3.51, 2.55, 3.5), 0.003, gold, n=5)
+        for x, y in [(2, 2), (6, 2), (10, 2), (14, 2), (18, 2), (10, 6), (14, 6)]:
+            box(p, "rafter", (x, y, 3.39), (0.2, 4, 0.22), self.wood)
+        for x, y in ((8, 2.32), (18, 2.6)):
+            rod(p, (x, y, 3.5), (x, y, 2.61), 0.014, coal)
+            turn(
+                p, (x, y, 2.52), [(0, 0.24), (0.12, 0.065), (0.23, 0.04), (0.23, 0)], self.iron, 20
+            ).set_two_sided(True)
+            lamp = oval(self.live, (x, y, 2.5), (0.065, 0.065, 0.106), fire)
+            if x == 8:
+                self.lamp = lamp
+        for zone in self.floor.spec["hide_zones"]:
+            x, y = zone["x"], zone["y"]
+            if zone["type"] == "wardrobe":
+                if "wardrobe" not in self.floor.models:
+                    box(p, "crown", (x, y, 2.18), (1.28, 0.98, 0.08), self.wood)
+                    for i in (-1, 1):
+                        box(p, "bead", (x + i * 0.57, y, 1.09), (0.037, 0.94, 2.15), gold)
+                    for i in range(6):
+                        rod(
+                            p,
+                            (x - 0.53 + i * 0.21, y, 2.12),
+                            (x - 0.53 + i * 0.21, y, 1.98 - 0.07 * (i % 2)),
+                            0.065,
+                            red,
+                            0.018,
+                        )
+                continue
+            for i in (-1, 1):
+                plate = turn(
+                    p,
+                    (x + i * 0.74, y, 1.15),
+                    [(0, 0), (0, 0.14), (0.041, 0.205), (0.05, 0.19), (0.012, 0.13), (0.012, 0)],
+                    cream,
+                    20,
+                )
+                plate.set_r(i * 9)
+                for j in range(3):
+                    a = x + i * (0.19 + j * 0.098)
+                    b = (a + 0.026 * i, y - 0.12, 1.37 + 0.073 * sin(j * 4 + i))
+                    rod(p, (a, y - 0.12, 1.13), b, 0.038, cream)
+                    oval(p, b, (0.014, 0.014, 0.048), fire)
+        for i in range(65):
+            a = 4.3 + 0.114 * i
+            z = 2.94 - 0.48 * abs(sin(i * tau / 64))
+            oval(p, (a, 3.7, z), (0.14, 0.086, 0.09), fir, 6).set_r(35 * (-1) ** i)
+            if i % 4 == 0:
+                oval(p, (a, 3.62, z - 0.085), (0.06,) * 3, red if i % 8 else gold)
+        self.kitchen()
+        self.parlor()
+        self.live.set_collide_mask(BitMask32.all_off())
+
+    def kitchen(self):
+        p = self.static
+        if not self.floor.place_model("oven", 15.25, 0.65, 0, 180):
+            box(p, "stove", (15.25, 0.65, 0.52), (0.9, 0.8, 1.04), self.iron)
+            rod(p, (15.25, 0.47, 1), (15.25, 0.47, 3.5), 0.135, self.iron)
+            for z in (0.12, 0.95, 1.07, 1.85, 2.88):
+                if z < 1.1:
+                    box(p, "lip", (15.25, 0.65, z), (0.97, 0.84, 0.062), gold)
+                else:
+                    rod(p, (15.25, 0.47, z), (15.25, 0.47, z + 0.07), 0.156, gold)
+            box(p, "hearth", (15.25, 1.06, 0.48), (0.74, 0.03, 0.46), coal)
+            for i in range(10):
+                rod(
+                    p,
+                    (14.91 + 0.075 * i, 1.105, 0.25),
+                    (14.91 + 0.075 * i, 1.105, 0.72),
+                    0.017,
+                    self.iron,
+                )
+        for i in range(8):
+            self.embers.append(
+                oval(self.live, (14.98 + i * 0.078, 1.085, 0.38), (0.052, 0.015, 0.113), fire)
+            )
+        self.valve = self.live.attach_new_node("gas valve")
+        self.valve.set_pos(15.25, 1.14, 0.86)
+        ring = turn(
+            self.valve,
+            (0, 0, 0),
+            [(-0.02, 0.11), (-0.02, 0.142), (0.02, 0.142), (0.02, 0.11), (-0.02, 0.11)],
+            red,
+            20,
+        )
+        ring.set_p(90)
+        for a in range(3):
+            rod(
+                self.valve,
+                (0, 0, 0),
+                (0.125 * cos(a * tau / 3), 0, 0.125 * sin(a * tau / 3)),
+                0.014,
+                gold,
+            )
+        oval(self.valve, (0, 0.02, 0.12), (0.023,) * 3, cream)
+        self.valve.flatten_strong()
+        box(p, "shelf", (14, 0.35, 2.32), (2.84, 0.35, 0.085), self.wood)
+        for i in range(7):
+            x = 12.86 + 0.29 * i
+            rod(p, (x, 0.44, 2.32), (x, 0.44, 1.97), 0.016, gold)
+            oval(p, (x, 0.44, 1.9), (0.116 if i % 2 else 0.05, 0.037, 0.13), self.iron)
+        for i in range(23):
+            oval(
+                p,
+                (14.62 + self.rng.random(), 1.25 + self.rng.random() * 0.57, 0.002),
+                (0.18 * self.rng.random(), 0.067, 0.003),
+                coal,
+                7,
+            )
+        if not self.floor.place_model("fuse_breaker", 19.25, 3.71, 0.825):
+            box(p, "cabinet", (19.25, 3.71, 1.35), (0.75, 0.27, 1.05), self.iron)
+            box(p, "recess", (19.25, 3.56, 1.35), (0.65, 0.045, 0.88), coal)
+            for i in range(6):
+                box(p, "vent", (19.25, 3.53, 1.01 + 0.033 * i), (0.46, 0.02, 0.011), gold)
+        for i in range(4):
+            x = 19.04 + 0.14 * i
+            lever = box(self.live, "switch", (x, 3.485, 1.38), (0.086, 0.124, 0.16), cream)
+            self.fuses.append((lever, oval(self.live, (x, 3.52, 1.61), (0.034,) * 3, stop)))
+
+    def parlor(self):
+        p = self.static
+        imported = self.floor.place_model("christmas_tree", 11.8, 7.2, 0)
+        for i in range(8):
+            z = 0.24 + 0.32 * i
+            x = 11.8 + 0.078 * sin(i * 2)
+            if not imported:
+                rod(
+                    p,
+                    (x, 7.2, z - 0.29),
+                    (11.8 + 0.078 * sin(i * 2 + 2), 7.2, z + 0.07),
+                    0.13 - 0.012 * i,
+                    self.wood,
+                    0.098 - 0.012 * i,
+                )
+            for j in range(7):
+                a = tau * j / 7 + i * 2
+                length = (0.97 - 0.093 * i) * self.rng.uniform(0.74, 1.08)
+                drop = 0.13 * sin(3 * a + i * 0.76)
+                tip = (x + length * cos(a), 7.2 + 0.69 * length * sin(a), z + 0.21 + drop)
+                if not imported:
+                    rod(p, (x, 7.2, z + 0.27), tip, 0.059, fir, 0.011)
+                    for k in range(5):
+                        w = length * (0.43 + 0.11 * k)
+                        base = (
+                            x + w * cos(a),
+                            7.2 + 0.69 * w * sin(a),
+                            z + 0.23 + drop * (w / length),
+                        )
+                        angle = a + (-1) ** k * 0.65
+                        rod(
+                            p,
+                            base,
+                            (
+                                base[0] + 0.22 * cos(angle),
+                                base[1] + 0.16 * sin(angle),
+                                base[2] + 0.16 - 0.044 * k,
+                            ),
+                            0.042,
+                            fir,
+                            0,
+                            6,
+                        )
+                if j % 2 == 0:
+                    self.tree.append(
+                        oval(
+                            self.live, (tip[0], tip[1], tip[2] - 0.049), (0.038, 0.038, 0.049), stop
+                        )
+                    )
+        for i in range(9):
+            x = 10.48 + i * 0.355
+            y = 6.7 + 0.2 * sin(i * 7)
+            h = self.rng.uniform(0.13, 0.36)
+            gift = p.attach_new_node("parcel")
+            gift.set_pos(x, y, h / 2)
+            gift.set_h(i * 32)
+            box(gift, "wrap", (0, 0, 0), (0.32, 0.29, h), red if i % 2 else fir)
+            box(gift, "ribbon", (0, 0, 0), (0.044, 0.302, h + 0.01), gold)
+            box(gift, "ribbon", (0, 0, 0), (0.33, 0.05, h + 0.01), gold)
+        for x in (10.35, 13.4, 14.67):
+            frame = p.attach_new_node("portrait")
+            frame.set_pos(x, 7.8, 1.87)
+            frame.set_r(x * 17 % 16 - 8)
+            box(frame, "frame", (0, 0, 0), (0.93, 0.084, 1.34), gold)
+            box(frame, "canvas", (0, -0.05, 0), (0.829, 0.04, 1.225), self.wood)
+            oval(frame, (0, -0.076, 0.15), (0.184, 0.02, 0.274), coal)
+            oval(frame, (0, -0.077, -0.36), (0.367, 0.02, 0.26), coal)
+            for s in (-1, 1):
+                oval(frame, (s * 0.065, -0.1, 0.18), (0.01,) * 3, cream)
+
+    def update(self, saved, count, t):
+        self.valve.set_r(270 * saved.get("T1", 0) / 3)
+        for i, (lever, lamp) in enumerate(self.fuses):
+            on = saved.get("T2", 0) * 4 / 3 >= i + 1
+            lever.set_p(32 if on else -32)
+            lamp.set_material((go if on else stop)[0])
+        for i, lamp in enumerate(self.tree):
+            steady = i < len(self.tree) * saved.get("T3", 0) / 3
+            lamp.set_material((fire if steady else stop)[0])
+            if steady or sin(t * 5 + i * 17) + sin(t * 3 + i) > 0.12:
+                lamp.show()
+            else:
+                lamp.hide()
+        for i, lamp in enumerate(self.status):
+            lamp.set_material((go if i < count else stop)[0])
+        for i, ember in enumerate(self.embers):
+            ember.set_sz(0.107 + 0.042 * sin(9 * t + i) + 0.025 * sin(17 * t + 3 * i))
