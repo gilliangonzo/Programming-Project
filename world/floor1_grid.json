@@ -1,0 +1,313 @@
+{
+  "engine": {
+    "name": "Panda3D",
+    "extensions": [
+      "panda3d-simplepbr",
+      "panda3d-gltf"
+    ],
+    "python": "3.11+",
+    "run_command": "python main.py"
+  },
+  "units_per_meter": 1,
+  "tile_size": 4.0,
+  "ceiling_height": 3.5,
+  "wall_thickness": 0.3,
+  "coordinate_system": {
+    "x": "east",
+    "y": "north",
+    "z": "up",
+    "floor_z": 0,
+    "room_bounds": "Wall centerlines. Shared room edges have zero area and each doorway is recorded once.",
+    "doorway_orientation": "Axis along which the opening spans. East-west spans X and north-south spans Y."
+  },
+  "doorway_size": {
+    "width": 1.4,
+    "height": 2.4,
+    "centered_on_wall_segment": true
+  },
+  "player": {
+    "standing_eye_height": 1.65,
+    "crouched_eye_height": 0.85,
+    "capsule_radius": 0.35
+  },
+  "furniture_dimensions": {
+    "hiding_table": {
+      "width": 2.6,
+      "depth": 1,
+      "minimum_clear_height": 1.0,
+      "clear_height": 1.05,
+      "top_height": 1.13
+    },
+    "wardrobe": {
+      "width": 1.2,
+      "depth": 0.9,
+      "height": 2.2
+    }
+  },
+  "enemies": {
+    "the_yob": {
+      "height": 1.95,
+      "radius": 0.55,
+      "behavior": "patrols and hunts noise"
+    },
+    "gingerbread_henchman": {
+      "height": 0.90,
+      "radius": 0.30,
+      "behavior": "fast swarmer"
+    }
+  },
+  "rooms": [
+    {
+      "id": "entry",
+      "name": "Entry Hall",
+      "x": 0,
+      "y": 0,
+      "width": 4,
+      "depth": 4
+    },
+    {
+      "id": "dining",
+      "name": "Dining Room",
+      "x": 4,
+      "y": 0,
+      "width": 8,
+      "depth": 4
+    },
+    {
+      "id": "kitchen",
+      "name": "Kitchen / Oven Room",
+      "x": 12,
+      "y": 0,
+      "width": 4,
+      "depth": 4
+    },
+    {
+      "id": "pantry",
+      "name": "Pantry / Breaker Room",
+      "x": 16,
+      "y": 0,
+      "width": 4,
+      "depth": 4
+    },
+    {
+      "id": "parlor",
+      "name": "Parlor (Dead Tree Room)",
+      "x": 8,
+      "y": 4,
+      "width": 8,
+      "depth": 4
+    }
+  ],
+  "doorways": [
+    {
+      "id": "front_exit",
+      "connects": [
+        "entry",
+        "outside"
+      ],
+      "x": 0,
+      "y": 2,
+      "z": 1.2,
+      "orientation": "north-south",
+      "starts_locked": true
+    },
+    {
+      "id": "entry_dining",
+      "connects": [
+        "entry",
+        "dining"
+      ],
+      "x": 4,
+      "y": 2,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "dining_kitchen",
+      "connects": [
+        "dining",
+        "kitchen"
+      ],
+      "x": 12,
+      "y": 2,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "kitchen_pantry",
+      "connects": [
+        "kitchen",
+        "pantry"
+      ],
+      "x": 16,
+      "y": 2,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "dining_parlor",
+      "connects": [
+        "dining",
+        "parlor"
+      ],
+      "x": 10,
+      "y": 4,
+      "z": 1.2,
+      "orientation": "east-west"
+    },
+    {
+      "id": "kitchen_parlor",
+      "connects": [
+        "kitchen",
+        "parlor"
+      ],
+      "x": 14,
+      "y": 4,
+      "z": 1.2,
+      "orientation": "east-west"
+    }
+  ],
+  "hide_zones": [
+    {
+      "id": "H1",
+      "room": "dining",
+      "type": "hiding_table",
+      "x": 6,
+      "y": 0.85,
+      "z": 0,
+      "access_facing": "north",
+      "usable_width": 2,
+      "usable_depth": 0.8
+    },
+    {
+      "id": "H2",
+      "room": "dining",
+      "type": "hiding_table",
+      "x": 10,
+      "y": 0.85,
+      "z": 0,
+      "access_facing": "north",
+      "usable_width": 2,
+      "usable_depth": 0.8
+    },
+    {
+      "id": "H3",
+      "room": "kitchen",
+      "type": "wardrobe",
+      "x": 13,
+      "y": 0.75,
+      "z": 0,
+      "access_facing": "north"
+    },
+    {
+      "id": "H4",
+      "room": "pantry",
+      "type": "wardrobe",
+      "x": 18,
+      "y": 0.75,
+      "z": 0,
+      "access_facing": "north"
+    },
+    {
+      "id": "H5",
+      "room": "parlor",
+      "type": "wardrobe",
+      "x": 9.15,
+      "y": 7.35,
+      "z": 0,
+      "access_facing": "south"
+    }
+  ],
+  "task_anchors": [
+    {
+      "id": "T1",
+      "room": "kitchen",
+      "name": "Oven task",
+      "x": 15.25,
+      "y": 1.3,
+      "z": 0
+    },
+    {
+      "id": "T2",
+      "room": "pantry",
+      "name": "Fuse Breaker",
+      "x": 19.25,
+      "y": 3.1,
+      "z": 0
+    },
+    {
+      "id": "T3",
+      "room": "parlor",
+      "name": "Christmas tree task",
+      "x": 11.8,
+      "y": 6.1,
+      "z": 0
+    }
+  ],
+  "props": [
+    {
+      "id": "oven",
+      "room": "kitchen",
+      "x": 15.25,
+      "y": 0.65,
+      "z": 0,
+      "width": 0.9,
+      "depth": 0.8
+    },
+    {
+      "id": "christmas_tree",
+      "room": "parlor",
+      "x": 11.8,
+      "y": 7.2,
+      "z": 0,
+      "footprint_radius": 0.55,
+      "lights": "flickering"
+    }
+  ],
+  "player_spawn": {
+    "room": "entry",
+    "x": 2.6,
+    "y": 2,
+    "z": 0,
+    "facing": "east"
+  },
+  "patrol_enemy": "the_yob",
+  "patrol_closed": true,
+  "patrol_waypoints": [
+    {
+      "x": 10,
+      "y": 2,
+      "z": 0
+    },
+    {
+      "x": 12,
+      "y": 2,
+      "z": 0
+    },
+    {
+      "x": 14,
+      "y": 2,
+      "z": 0
+    },
+    {
+      "x": 14,
+      "y": 4,
+      "z": 0
+    },
+    {
+      "x": 14,
+      "y": 6,
+      "z": 0
+    },
+    {
+      "x": 10,
+      "y": 6,
+      "z": 0
+    },
+    {
+      "x": 10,
+      "y": 4,
+      "z": 0
+    }
+  ]
+}

@@ -1,7 +1,17 @@
 # Project Context
-- Engine: Panda3D + panda3d-simplepbr (or Ursina)
-- Run Command: python main.py
-- Code Folders (Codex): engine/, graphics/, entities/, world/, ui/
-- Art & UI (Claude Design): assets/models/, assets/textures/, assets/ui/
-- Design & Audio (Idea Maker): design/, assets/audio/
-- Asset Contract: .glb format, 1 unit = 1 meter, bottom-center origin, max 1024x1024 textures.
+- Engine `Panda3D` + `panda3d-simplepbr` + `panda3d-gltf`, Python 3.11+, run with `python main.py`.
+- Codex owns `engine/`, `graphics/`, `entities/`, `world/`, and `ui/`.
+- Claude Design owns `assets/models/`, `assets/textures/`, and `assets/ui/`. The Blender teammate models and exports Floor 1.
+- Idea Maker owns `design/` and `assets/audio/`.
+- Scale is 1 unit = 1 meter. Floor tiles are 4.0 m × 4.0 m, ceilings are 3.5 m high, and walls are 0.3 m thick.
+- Doorways have 1.4 m W × 2.4 m H clear openings centered on 4.0 m wall segments.
+- Player has a 1.65 m standing eye height, 0.85 m crouched eye height, and 0.35 m capsule radius.
+- Hiding tables have ≥ 1.0 m clear height underneath. Wardrobes are 1.2 m W × 0.9 m D × 2.2 m H.
+- The Yob is 1.95 m tall with a 0.55 m radius. He patrols and hunts noise, and clears the centered doorway by 0.15 m per side.
+- Gingerbread Henchmen are fast swarmers, each 0.90 m tall with a 0.30 m radius.
+- Blender exports `.glb` at meter scale with a bottom-center origin, Apply All Transforms, and textures at most 1024 × 1024.
+- Entry Hall in [the Floor 1 grid](world/floor1_grid.json) has the player spawn and locked Front Exit Door.
+- Dining Room in [the Floor 1 grid](world/floor1_grid.json) connects Entry Hall to both sides of the stealth loop and has two long hiding tables.
+- Kitchen / Oven Room in [the Floor 1 grid](world/floor1_grid.json) has the oven task and a hiding wardrobe.
+- Pantry / Breaker Room in [the Floor 1 grid](world/floor1_grid.json) branches off the Kitchen and has the Fuse Breaker and a hiding wardrobe.
+- Parlor (Dead Tree Room) in [the Floor 1 grid](world/floor1_grid.json) closes the loop and has the flickering Christmas tree, a task, and a hiding wardrobe.
