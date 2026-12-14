@@ -1,0 +1,74 @@
+from math import dist
+
+from systems.navigation import clear_view
+
+
+class Tasks:
+    def __init__(self, floor, noise, audio):
+        self.floor, self.noise, self.audio = floor, noise, audio
+        self.anchors = floor.spec["task_anchors"]
+        self.sources = {}
+        for anchor in self.anchors:
+            source = floor.root.attach_new_node(anchor["id"])
+            source.set_pos(anchor["x"], anchor["y"], anchor["z"] + .8)
+            self.sources[anchor["id"]] = source
+        door = next(d for d in floor.spec["doorways"] if d["id"] == "front_exit")
+        self.exit = (door["x"], door["y"])
+        self.unlocked = False
+        self.reset()
+
+    def reset(self):
+        if self.unlocked:
+            box = self.floor.exit_bounds
+            self.floor.collision.add_box(box.center, box.size)
+            self.floor.exit_panel.show()
+        self.unlocked = False
+        self.done = set()
+        self.saved = {}
+        self.active = None
+        self.progress = 0
+        self.prompt = ""
+
+    def unlock(self, point):
+        collision = self.floor.collision
+        index = collision.bounds.index(self.floor.exit_bounds)
+        collision.node.node().remove_solid(index)
+        collision.bounds.pop(index)
+        self.floor.exit_panel.hide()
+        self.unlocked = True
+        self.noise.emit_noise(point, 40)
+        self.audio.play("exit_alarm", self.floor.exit_panel, loop=True)
+
+    def update(self, dt, player, held):
+        point = tuple(player.body.get_pos().xy)
+        if self.unlocked:
+            self.prompt = "Front exit open   /   Return to Entry Hall"
+            return dist(point, self.exit) < .65
+        nearby = next((a for a in self.anchors if a["id"] not in self.done
+                       and dist(point, (a["x"], a["y"])) <= 1.25
+                       and clear_view(self.floor.collision.bounds, (*point, player.eye),
+                                      self.sources[a["id"]].get_pos())), None)
+        self.prompt = f"{len(self.done)} / {len(self.anchors)}"
+        if nearby:
+            self.prompt += "     Hold E   " + nearby["name"]
+        selected = nearby["id"] if nearby else None
+        self.progress = self.saved.get(selected, 0)
+        active = selected if held else None
+        if active != self.active:
+            self.audio.stop("task_hum")
+            self.active = active
+            if active:
+                self.audio.play("task_hum", self.sources[active], loop=True)
+        if active:
+            if int(self.progress * 2) != int((self.progress + dt)*2) or not self.progress:
+                self.noise.emit_noise(point, 7)
+            self.progress += dt
+            self.saved[active] = self.progress
+            if self.progress >= 3 - 1e-8:
+                self.done.add(active)
+                self.audio.stop("task_hum")
+                self.progress = 0
+                self.active = None
+                if len(self.done) == len(self.anchors):
+                    self.unlock(point)
+        return False
