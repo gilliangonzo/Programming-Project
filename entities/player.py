@@ -13,6 +13,7 @@ class Player:
     def __init__(self, parent, camera, spec, collision):
         spawn = spec["player_spawn"]
         dimensions = spec["player"]
+        self.fov = 78
         self.hand = None
         self.collision = collision
         self.standing_eye = dimensions["standing_eye_height"]

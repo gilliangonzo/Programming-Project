@@ -83,7 +83,7 @@ class Lighting:
             exposure=0.72,
             max_lights=8,
             use_normal_maps=True,
-            msaa_samples=0,
+            msaa_samples=base.preset[1],
         )
         base.set_background_color(0.010, 0.015, 0.024)
         fog = Fog("Cold haze")
@@ -111,7 +111,7 @@ class Lighting:
         self.cone.set_p(-90)
         self.decor = base.floor.decor
         self.down = beam(self.scene, (8, 2.32, 2.46), 2.45, 1.22, 0.012)
-        beam(self.scene, (18, 2.6, 2.46), 2.45, 1.12, 0.005)
+        self.pantry = beam(self.scene, (18, 2.6, 2.46), 2.45, 1.12, 0.005)
         self.stage = 0
         player.flashlight_on = True
         self.scene.set_light(self.flashlight)
@@ -141,6 +141,15 @@ class Lighting:
             self.warm_lights.append((light, color, len(self.warm_lights)))
         self.elapsed = 0.0
         self.update(0, 0)
+
+    def quality(self, preset, lens):
+        size, samples, far, _ = preset
+        spot = self.flashlight.node()
+        if spot.get_shadow_buffer_size()[0] != size:
+            spot.set_shadow_caster(True, size, size)
+        self.pipeline.msaa_samples = samples
+        lens.set_far(far)
+        self.pantry.hide() if not samples else self.pantry.show()
 
     @property
     def flashlight_on(self):

@@ -25,6 +25,7 @@ class Dressing:
         self.wood = floor.surfaces["wood"]
         self.rng = Random(43)
         self.status = []
+        self.previous = None
         self.tree = []
         self.fuses = []
         self.embers = []
@@ -153,7 +154,6 @@ class Dressing:
                 oval(self.live, (14.98 + i * 0.078, 1.085, 0.38), (0.052, 0.015, 0.113), fire)
             )
         self.valve = self.live.attach_new_node("gas valve")
-        self.valve.set_pos(15.25, 1.14, 0.86)
         ring = turn(
             self.valve,
             (0, 0, 0),
@@ -172,6 +172,7 @@ class Dressing:
             )
         oval(self.valve, (0, 0.02, 0.12), (0.023,) * 3, cream)
         self.valve.flatten_strong()
+        self.valve.set_pos(15.25, 1.14, 0.86)
         box(p, "shelf", (14, 0.35, 2.32), (2.84, 0.35, 0.085), self.wood)
         for i in range(7):
             x = 12.86 + 0.29 * i
@@ -266,19 +267,22 @@ class Dressing:
                 oval(frame, (s * 0.065, -0.1, 0.18), (0.01,) * 3, cream)
 
     def update(self, saved, count, t):
-        self.valve.set_r(270 * saved.get("T1", 0) / 3)
-        for i, (lever, lamp) in enumerate(self.fuses):
-            on = saved.get("T2", 0) * 4 / 3 >= i + 1
-            lever.set_p(32 if on else -32)
-            lamp.set_material((go if on else stop)[0])
+        progress = (saved.get("T1", 0), saved.get("T2", 0), saved.get("T3", 0), count)
+        steady = len(self.tree) * progress[2] / 3
+        if progress != self.previous:
+            self.previous = progress
+            self.valve.set_r(90 * progress[0])
+            for i, (lever, lamp) in enumerate(self.fuses):
+                on = progress[1] * 4 / 3 >= i + 1
+                lever.set_p(32 if on else -32)
+                lamp.set_material((go if on else stop)[0])
+            for i, lamp in enumerate(self.tree):
+                lamp.set_material((fire if i < steady else stop)[0])
+            for i, lamp in enumerate(self.status):
+                lamp.set_material((go if i < count else stop)[0])
         for i, lamp in enumerate(self.tree):
-            steady = i < len(self.tree) * saved.get("T3", 0) / 3
-            lamp.set_material((fire if steady else stop)[0])
-            if steady or sin(t * 5 + i * 17) + sin(t * 3 + i) > 0.12:
-                lamp.show()
-            else:
-                lamp.hide()
-        for i, lamp in enumerate(self.status):
-            lamp.set_material((go if i < count else stop)[0])
+            lit = i < steady or sin(t * 5 + i * 17) + sin(t * 3 + i) > 0.12
+            if lit == lamp.is_hidden():
+                lamp.show() if lit else lamp.hide()
         for i, ember in enumerate(self.embers):
             ember.set_sz(0.107 + 0.042 * sin(9 * t + i) + 0.025 * sin(17 * t + 3 * i))

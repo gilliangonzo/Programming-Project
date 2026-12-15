@@ -37,14 +37,6 @@ class Hud:
         self.hidden = self.label(self.live, "HIDDEN", (0, 0, -0.843), 0.034)
         self.count = self.label(self.live, "", (0, 0, -0.937), 0.034)
         self.notice = self.label(self.live, "", (0, 0, 0.57), 0.039)
-        self.pause = self.label(
-            base.aspect2d,
-            "PAUSED\n\nRestore the breaker, oven and tree. Return to the front door.\n\nWASD   Move     Shift   Sprint     Ctrl   Crouch     F   Light\nHold E   Work     E   Collect     Q or RMB   Throw\nCrouch in a wardrobe or under a table with your light off.\n\nEsc or click to resume",
-            (0, 0, 0.24),
-            0.044,
-        )
-        self.pause.set_bin("fixed", 11)
-        self.set_paused(False)
         self.update(1, False)
 
     @staticmethod
@@ -57,10 +49,6 @@ class Hud:
         path.set_pos(*position)
         path.set_scale(scale)
         return path
-
-    def set_paused(self, paused):
-        self.pause.show() if paused else self.pause.hide()
-        self.live.hide() if paused else self.live.show()
 
     def update(self, stamina, hidden):
         self.alpha = min(1, self.alpha + 0.1) if stamina < 1 else max(0, self.alpha - 0.06)

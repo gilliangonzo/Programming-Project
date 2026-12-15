@@ -17,6 +17,8 @@ DURATIONS = {
     "task_complete": 2.3,
     "jumpscare": 1.48,
     "exit_alarm": 4,
+    "sabotage_arm": 0.44,
+    "sabotage_zap": 1.32,
 }
 
 
@@ -65,6 +67,12 @@ def synth(name):
                 * tone(rng.uniform(1750, 9250))
                 * env(rng.uniform(7, 26), rng.exponential(0.105))
             )
+    elif name == "sabotage_arm":
+        s = noise * env(78) + 0.48 * bell(677 + 280 * t) * env(12) + 0.67 * noise * env(106, 0.24)
+    elif name == "sabotage_zap":
+        crack = noise * (0.18 + (tone(42 - 16 * t) > 0.54)) * env(6)
+        recoil = np.tanh(2 * tone(119 - 41 * t) + tone(181 - 59 * t) + 0.25 * noise)
+        s = crack + 0.83 * tone(62 - 18 * t) * env(4) + 0.6 * recoil * env(3, 0.085)
     elif name == "heartbeat":
         s = tone(56) * env(18) + 0.68 * tone(67) * env(21, 0.205)
     elif name == "task_tick":

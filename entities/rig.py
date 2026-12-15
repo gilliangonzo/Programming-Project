@@ -18,13 +18,18 @@ class Rig:
         self.head = self.body.attach_new_node("head")
         self.head.set_pos(0, 0.18, 1.68) if boss else self.head.set_pos(0, 0.035, 0.726)
         self.limbs = []
+        self.eyes = self.head.attach_new_node("buttons")
         self.hem = self.body.attach_new_node("rags")
         if boss:
             self.yob()
         else:
             self.cookie()
-        for node in (self.head, self.hem, *self.limbs):
+        for node in (self.eyes, self.hem, *self.limbs):
+            # Batch in joint-local space so flattening preserves the animation pivot.
+            transform = node.get_transform()
+            node.clear_transform()
             node.flatten_strong()
+            node.set_transform(transform)
 
     def joint(self, xyz):
         joint = self.body.attach_new_node("joint")
@@ -118,7 +123,7 @@ class Rig:
             oval(b, (0, 0.086, 0.328 + i * 0.077), (0.024, 0.011, 0.024), sugar)
         for s in (-1, 1):
             oval(h, (s * 0.076, 0.079, 0.034), (0.036, 0.019, 0.038), black)
-            oval(h, (s * 0.076, 0.099, 0.034), (0.012,) * 3, coal)
+            oval(self.eyes, (s * 0.076, 0.099, 0.034), (0.012,) * 3, coal)
             for is_arm in (True, False):
                 joint = self.joint((s * 0.114, 0, 0.531) if is_arm else (s * 0.084, 0, 0.289))
                 end = (s * 0.172, 0, -0.163) if is_arm else (s * 0.041, 0, -0.219)

@@ -70,6 +70,6 @@ class Hand:
         view.set_z(player.eye + 0.021 * cos(2 * self.phase) * bob)
         ease = 1 - exp(-9 * dt)
         view.set_r(view.get_r() + ease * (-1.2 * strafe * min(1, bob * 2) - view.get_r()))
-        target = 74 if player.crouched else 86 if sprint and player.distance else 78
+        target = player.fov + (-4 if player.crouched else 8 if sprint and player.distance else 0)
         target += 9 * max(0, (player.burst - 1) * 2.5)
         lens.set_fov(lens.get_hfov() + ease * (target - lens.get_hfov()))

@@ -1,0 +1,34 @@
+import json
+import logging
+from math import isfinite
+
+PRESETS = {"LOW": (512, 0, 26, 6), "MEDIUM": (1024, 2, 34, 12), "HIGH": (1024, 4, 50, 20)}
+RANGES = {"sensitivity": (0.2, 2.5), "volume": (0, 1), "fov": (65, 95)}
+DEFAULTS = {"sensitivity": 1.0, "volume": 1.0, "fov": 78, "quality": "MEDIUM", "fps": False}
+
+
+def load(path):
+    settings = DEFAULTS.copy()
+    try:
+        data = json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return settings
+    if isinstance(data, dict):
+        for key, (lo, hi) in RANGES.items():
+            value = data.get(key)
+            if type(value) in (int, float) and lo <= value <= hi and isfinite(value):
+                settings[key] = value
+        if data.get("quality") in tuple(PRESETS):
+            settings["quality"] = data["quality"]
+        if isinstance(data.get("fps"), bool):
+            settings["fps"] = data["fps"]
+    return settings
+
+
+def save(path, settings):
+    try:
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf8")
+        temp.replace(path)
+    except OSError as error:
+        logging.getLogger(__name__).warning("Could not save preferences: %s", error)

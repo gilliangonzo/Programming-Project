@@ -57,11 +57,21 @@ class Floor:
                     )
         self.floor_z = self.spec["coordinate_system"]["floor_z"]
         self.decor = Dressing(self)
+        self.rooms = [
+            (r["x"], r["y"], r["x"] + r["width"], r["y"] + r["depth"], r["id"])
+            for r in self.spec["rooms"]
+        ]
         self.build_architecture()
         self.build_furniture()
         self.decor.rooms()
         self.visuals.flatten_strong()
         self.visuals.set_collide_mask(BitMask32.all_off())
+
+    def room_at(self, p):
+        return next(
+            (name for x, y, right, top, name in self.rooms if x < p[0] < right and y < p[1] < top),
+            None,
+        )
 
     def place_model(self, module, x, y, z, heading=0, parent=None):
         if module not in self.models:

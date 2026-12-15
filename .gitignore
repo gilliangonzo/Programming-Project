@@ -231,3 +231,4 @@ __pycache__/
 *.blend1
 
 /assets/audio/_synth/
+/user_settings.json

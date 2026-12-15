@@ -1,5 +1,5 @@
 import logging
-from math import dist
+from math import dist, sin
 
 import gltf
 from panda3d.core import NodePath, Vec3
@@ -29,6 +29,10 @@ class Enemy:
                 logging.getLogger(__name__).warning("Enemy model %s unavailable: %s", model, error)
         if not self.node.get_num_children():
             self.rig = Rig(self.node, self.kind == "the_yob")
+        self.waypoints = [
+            (i, floor.room_at(p)) for i, p in enumerate(self.route) if floor.room_at(p)
+        ]
+        self.slot = 0
         self.reset()
 
     def reset(self):
@@ -43,6 +47,43 @@ class Enemy:
         self.spotted = self.stun = self.phase = self.lure = 0
         self.path = []
         self.replan = 0
+        self.shocked = False
+        self.rage = 0
+        self.visible = False
+        self.next_scan = self.slot / 42
+        if hasattr(self, "rig"):
+            self.rig.eyes.show()
+            self.rig.body.set_hpr(0, 0, 0)
+            self.rig.body.set_z(0)
+
+    def shock(self):
+        self.shocked = True
+        self.stun = 4.5 if self.kind == "the_yob" else 9.0
+        self.rage = self.lure = self.spotted = 0
+        self.state, self.search = "SEARCH", 3.5
+        self.witnessed = False
+
+    def recover(self, dt):
+        self.stun = max(0, self.stun - dt)
+        if self.shocked and hasattr(self, "rig"):
+            rig = self.rig
+            twitch = sin(self.clock * 57)
+            rig.body.set_p((-31 if rig.boss else 88) + 3 * twitch)
+            rig.body.set_r(4 * twitch)
+            rig.body.set_z(0.16 if not rig.boss else 0.04)
+            if not rig.boss:
+                if self.stun < 0.5 and twitch > 0:
+                    rig.eyes.show()
+                else:
+                    rig.eyes.hide()
+        if self.stun < 1e-8:
+            self.stun = 0
+            if self.shocked and self.kind == "the_yob":
+                self.rage = 6
+            self.shocked = False
+            if hasattr(self, "rig"):
+                self.rig.body.set_p(0)
+                self.rig.eyes.show()
 
     def near_task(self, point):
         return any(dist(point, anchor) < self.task_buffer for anchor in self.anchors)
@@ -70,11 +111,16 @@ class Enemy:
         if hasattr(self, "rig"):
             self.rig.pose(self.clock, self.phase, player, self.state == "CHASE", self.stun > 0)
         if self.stun > 0:
-            self.stun = max(0, self.stun - dt)
+            self.recover(dt)
             self.spotted = 0
             self.state, self.search = "SEARCH", 3.5
             return False
-        visible = self.sees(point, player.eye, player.flashlight_on, player.crouched)
+        if dist(pos, point) <= 10 or self.state == "CHASE":
+            self.visible = self.sees(point, player.eye, player.flashlight_on, player.crouched)
+        elif self.clock >= self.next_scan:
+            self.visible = self.sees(point, player.eye, player.flashlight_on, player.crouched)
+            self.next_scan = (int(self.clock * 14 - self.slot / 3) + 1 + self.slot / 3) / 14
+        visible = self.visible
         if zone != self.zone:
             self.zone = zone
             self.witnessed = zone is not None and visible and self.spotted >= self.reaction - 1e-8
@@ -104,18 +150,8 @@ class Enemy:
             if self.search <= 0:
                 self.state = "PATROL"
 
-                def room(p):
-                    return next(
-                        (
-                            r["id"]
-                            for r in self.floor.spec["rooms"]
-                            if r["x"] < p[0] < r["x"] + r["width"]
-                            and r["y"] < p[1] < r["y"] + r["depth"]
-                        ),
-                        None,
-                    )
-
-                choices = [i for i, p in enumerate(self.route) if room(p) and room(p) != room(pos)]
+                current = self.floor.room_at(pos)
+                choices = [i for i, room in self.waypoints if room != current]
                 self.index = min(choices, key=lambda i: dist(pos, self.route[i]))
         if (
             self.state in ("SEARCH", "INVESTIGATE")
@@ -146,6 +182,8 @@ class Enemy:
             goal = self.path[0]
             direction = Vec3(goal[0] - pos[0], goal[1] - pos[1], 0)
             speed = self.chase_speed() if self.state == "CHASE" else self.walk
+            if self.rage > 0 and self.state in ("SEARCH", "CHASE"):
+                speed *= 1.12
             motion = direction.normalized() * min(direction.length(), speed * dt)
             x, y = self.floor.collision.slide(*pos, 0, motion.x, motion.y, self.height, self.radius)
             self.node.look_at(*goal, 0)
@@ -159,6 +197,7 @@ class Enemy:
             self.state, self.search = "SEARCH", 3.5
         elif self.state == "SEARCH":
             self.node.set_h(self.node.get_h() + 100 * dt)
+        self.rage = max(0, self.rage - dt)
         reach = 0.6 if self.witnessed else 0.06
         close = dist(self.node.get_pos().xy, point) <= self.radius + player.radius + reach
         return (

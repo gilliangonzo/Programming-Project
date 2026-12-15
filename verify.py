@@ -1,3 +1,5 @@
+import ast
+
 """Run python verify.py for a windowless gameplay and rendering smoke test."""
 
 import json
@@ -11,12 +13,57 @@ from time import perf_counter
 from panda3d.core import load_prc_file_data
 
 from engine.game import Game
+from engine.settings import PRESETS, load
 from entities.gingerbread import Gingerbread
 from entities.yob import Yob
 from graphics.textures import surfaces
 from systems.navigation import clear_view
 from systems.synth_audio import DURATIONS, RATE, library
 from world.level import MODULES, Floor
+
+
+def check_vectors():
+    """Flag right-hand Panda vectors, including the original dt * (spring + damping)."""
+    root = Path(__file__).parent
+    files = [*root.glob("*.py")]
+    for directory in ("engine", "graphics", "entities", "systems", "ui", "world"):
+        files.extend((root / directory).glob("*.py"))
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+        for fn in (node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)):
+            names = {"self.velocity", "self.offset", "self.color"}
+            if path.stem in ("sabotage", "ornaments") and fn.name == "update":
+                names.add("v")
+
+            def vector(expr, names=names):
+                if isinstance(expr, ast.Call):
+                    return ast.unparse(expr.func).split(".")[-1] in {
+                        "Vec2",
+                        "Vec3",
+                        "Vec4",
+                        "Point3",
+                        "get_pos",
+                        "get_forward",
+                        "normalized",
+                        "xform",
+                    }
+                if isinstance(expr, ast.BinOp):
+                    return vector(expr.left) or vector(expr.right)
+                if isinstance(expr, ast.UnaryOp):
+                    return vector(expr.operand)
+                return isinstance(expr, (ast.Name, ast.Attribute)) and ast.unparse(expr) in names
+
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Assign) and vector(node.value):
+                    names.update(
+                        ast.unparse(n)
+                        for n in node.targets
+                        if isinstance(n, (ast.Name, ast.Attribute))
+                    )
+            for node in ast.walk(fn):
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+                    assert not vector(node.right), (path, node.lineno, ast.unparse(node))
+    print("PASS: scalar-left vector audit across", len(files), "Python files")
 
 
 def check_assets():
@@ -38,7 +85,7 @@ def check_assets():
         assert all(
             tex.get_x_size() == tex.get_y_size() == 512 and tex.has_ram_image() for tex in textures
         )
-    print("PASS: 9 PBR maps, 11 WAVs and custom audio override")
+    print("PASS: 9 PBR maps, 13 WAVs and custom audio override")
 
 
 def check_models(g):
@@ -87,6 +134,81 @@ def check_models(g):
     print("PASS: temporary GLB overrides for architecture, props and enemies")
 
 
+def check_sabotage(g, counts):
+    p, r = g.player, g.round
+    wire = r.sabotage
+    before = counts()
+    for pos in ((6.55, 1.77), (18.96, 1.48), (14.95, 5.83)):
+        p.body.set_pos(*pos, 0)
+        r.update(0.01, False)
+        r.update(0.01, True)
+    assert wire.held == 2 and not wire.kits[2].is_hidden()
+
+    def rig():
+        p.body.set_pos(3.2, 2, 0)
+        wire.interact(p, 0, False, False)
+        for _ in range(23):
+            wire.interact(p, 0.05, True, False)
+        assert not wire.armed
+        wire.interact(p, 0.05, True, False)
+        assert len(wire.armed) == 1 and r.noise.events[-1][1] == 4
+
+    rig()
+    p.body.set_pos(4, 2, 0)
+    p.eye = p.crouched_eye
+    wire.update(0.01, p, 0)
+    assert wire.armed
+    p.eye = p.standing_eye
+    wire.update(0.01, p, 0)
+    assert not wire.armed and r.noise.events[-1][1] == 10
+    for enemy, duration in ((r.yob, 4.5), (r.active[0], 9)):
+        if not wire.held:
+            p.body.set_pos(14.95, 5.83, 0)
+            wire.interact(p, 0.01, True, True)
+        rig()
+        enemy.node.set_pos(4, 2, 0)
+        assert wire.trigger(enemy) and enemy.stun == duration and not wire.armed
+        for i in range(int(duration * 20)):
+            assert not enemy.update(0.05, p, None, [], r.audio)
+            wire.update(0.05, p, i * 0.05)
+            assert enemy.node.get_x() == 4
+        assert enemy.stun == 0 and enemy.rage == (6 if enemy is r.yob else 0)
+    assert wire.count == 2
+    # Bait a moving boss through the door with an actual ornament impact.
+    wire.held = 1
+    rig()
+    boss = r.yob
+    boss.reset()
+    boss.node.set_pos(5.8, 2, 0)
+    p.body.set_pos(3, 2, 0)
+    p.body.set_h(90)
+    r.ornaments.held = 1
+    g.toss()
+    r.noise.events.clear()
+    for _ in range(60):
+        r.ornaments.update(0.02)
+        if r.noise.events:
+            break
+    assert r.noise.events[-1][1] == 14
+    for _ in range(100):
+        boss.update(0.02, p, None, r.noise.events, r.audio)
+        r.noise.events.clear()
+        if wire.trigger(boss):
+            break
+    assert boss.stun == 4.5 and wire.count == 3
+    assert r.thrown == 1
+    g.toggle_pause()
+    g.taskMgr.step()
+    assert boss.stun == 4.5
+    g.resume()
+    wire.held = 1
+    rig()
+    g.main_menu()
+    assert counts() == before and not wire.armed and wire.count == wire.held == 0
+    assert all(not k.is_hidden() for k in wire.kits)
+    print("PASS: 3 kits, carry cap, setup, crouch, snap, both stun durations, rage, pool reset")
+
+
 def verify(g):
     r, p, f = g.round, g.player, g.floor
     for _ in range(4):
@@ -103,6 +225,48 @@ def verify(g):
         )
 
     check_models(g)
+    assert f.decor.valve.get_x() == 15.25
+    if hasattr(r.active[0], "rig"):
+        assert r.active[0].rig.limbs[0].get_z() > 0.5
+    assert g.state == "MENU"
+    g.settings_page()
+    for q, (size, samples, far, limit) in PRESETS.items():
+        g.menus.quality(q)
+        g.taskMgr.step()
+        assert spot.node().get_shadow_buffer_size()[0] == size
+        assert (
+            g.lighting.pipeline._filtermgr.buffers[0].get_fb_properties().get_multisamples()
+            == samples
+        )
+        assert g.camLens.get_far() == far and r.sabotage.limit == limit
+        assert [
+            n
+            for n in g.render.find_all_matches("**/+Light")
+            if getattr(n.node(), "is_shadow_caster", lambda: False)()
+        ] == [spot]
+    g.menus.quality("MEDIUM")
+    for key, v in (("sensitivity", 1.8), ("volume", 0.54), ("fov", 84)):
+        g.menus.sliders[key]["value"] = v
+        g.menus.slide(key)
+        assert g.settings[key] == v
+    g.menus.toggle()
+    assert load(g.settings_path) == g.settings and g.settings["fps"] and p.fov == 84
+    g.menus.toggle()
+    g.change("fov", 78)
+    g.close_settings()
+    g.play()
+    g.advance_intro(2.9)
+    assert g.state == "INTRO"
+    g.advance_intro(0.1)
+    assert g.state == "PLAYING"
+    g.toggle_pause()
+    g.taskMgr.step()
+    assert g.state == "PAUSED" and r.elapsed == 0
+    g.resume()
+    print("PASS: saved settings, MSAA buffers, shadow presets, intro and pause")
+    check_sabotage(g, counts)
+    g.play()
+    g.advance_intro(3)
     # Offscreen frames skip the input branch, including the spring and FOV update.
     dt = 1 / 60
     p.hand.update(dt, p, 0, False, g.camLens)
@@ -206,21 +370,35 @@ def verify(g):
             p.body.set_pos(0.45, 2, 0)
             r.update(0.01, False)
             assert r.finished
+        assert g.state == ("GAME_OVER" if cycle % 2 else "VICTORY")
         g.lighting.toggle_flashlight()
-        g.messenger.send("r")
+        if cycle == 1:
+            g.messenger.send("r")
+        else:
+            g.main_menu()
+            assert g.state == "MENU"
+            g.play()
+        g.advance_intro(3)
         assert not r.finished and len(r.active) == 1 and not r.tasks.saved and not r.tasks.unlocked
         assert counts() == baseline, (baseline, counts())
         assert g.render.has_light(spot)
     print(
-        "PASS: all tasks resume, escalation, unlock, escape, Yob kill and 3 R resets with stable node/light/collision counts"
+        "PASS: all tasks resume, escalation, unlock, escape, Yob kill and 3 resets with stable node/light/collision counts"
     )
 
 
 if __name__ == "__main__":
+    check_vectors()
     check_assets()
     load_prc_file_data("verify", "audio-library-name null\nsync-video false")
-    game = Game(Path(__file__).resolve().parent, window_type="offscreen")
+    temp = TemporaryDirectory()
+    game = Game(
+        Path(__file__).resolve().parent,
+        window_type="offscreen",
+        settings_path=Path(temp.name) / "user_settings.json",
+    )
     try:
         verify(game)
     finally:
         game.destroy()
+        temp.cleanup()

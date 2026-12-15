@@ -1,3 +1,4 @@
+from math import sin
 from pathlib import Path
 
 from direct.showbase.ShowBase import ShowBase
@@ -10,17 +11,19 @@ from panda3d.core import (
     load_prc_file_data,
 )
 
+from engine.settings import PRESETS, load, save
 from entities.hand import Hand
 from entities.player import Player
 from graphics.lighting import Lighting
 from systems.round import Round
 from systems.stealth import Hiding
 from ui.hud import Hud
+from ui.menus import Menus
 from world.level import Floor
 
 
 class Game(ShowBase):
-    def __init__(self, project_root: Path, *, window_type=None):
+    def __init__(self, project_root: Path, *, window_type=None, settings_path=None):
         load_prc_file_data(
             "gingerbread-house",
             """
@@ -31,6 +34,12 @@ class Game(ShowBase):
         )
         super().__init__(windowType=window_type)
         self.disable_mouse()
+        self.settings_path = settings_path or project_root / "user_settings.json"
+        self.settings = load(self.settings_path)
+        self.preset = PRESETS[self.settings["quality"]]
+        self.state = "MENU"
+        self.menu_time = 0
+        self.in_settings = False
         self.camLens.set_near_far(0.045, 50)
         self.camLens.set_fov(78)
         self.floor = Floor(
@@ -44,46 +53,106 @@ class Game(ShowBase):
         self.hiding = Hiding(self.floor.spec)
         self.hud = Hud(self)
         self.clock = ClockObject.get_global_clock()
-        self.paused = False
         self.interactive = isinstance(self.win, GraphicsWindow)
         self.was_focused = self.interactive and self.win.get_properties().get_foreground()
         self.reset_pointer = True
         self.movement_keys = tuple(KeyboardButton.ascii_key(key) for key in "adws")
         self.round = Round(self, project_root / "assets")
+        self.menus = Menus(self)
+        for key in self.settings:
+            self.apply(key)
+        self.main_menu()
+        self.accept("r", self.replay)
+        self.accept("escape", self.toggle_pause)
         self.accept("q", self.toss)
         self.accept("mouse3", self.toss)
         if self.interactive:
             self.buttonThrowers[0].node().set_modifier_buttons(ModifierButtons())
-            self.accept("escape", self.toggle_pause)
-            self.accept("mouse1", self.resume)
             self.accept("f", self.toggle_flashlight)
-            self.set_paused(False)
         self.task_mgr.add(self.update, "house-frame")
 
-    def set_paused(self, paused):
-        if hasattr(self, "round") and self.round.finished:
-            return
-        self.paused = paused
-        self.hud.set_paused(paused)
+    def apply(self, key):
+        value = self.settings[key]
+        if key == "sensitivity":
+            self.player.LOOK_SENSITIVITY = Player.LOOK_SENSITIVITY * value
+        if key == "fov":
+            self.player.fov = value
+            self.camLens.set_fov(value)
+        if key == "volume":
+            for manager in self.sfxManagerList:
+                manager.set_volume(value)
+        if key == "quality":
+            self.preset = PRESETS[value]
+            self.lighting.quality(self.preset, self.camLens)
+            self.round.sabotage.limit = self.preset[3]
+        if key == "fps":
+            self.set_frame_rate_meter(value)
+
+    def change(self, key, value):
+        if self.settings[key] != value:
+            self.settings[key] = value
+            self.apply(key)
+            save(self.settings_path, self.settings)
+
+    def transition(self, state):
+        self.state = state
+        self.in_settings = False
+        self.menus.show("RESULT" if state in ("VICTORY", "GAME_OVER") else state)
+        self.hud.live.show() if state == "PLAYING" else self.hud.live.hide()
+        self.player.hand.node.hide() if state == "MENU" else self.player.hand.node.show()
         if self.interactive:
             props = WindowProperties()
-            props.set_cursor_hidden(not paused)
+            props.set_cursor_hidden(state in ("PLAYING", "INTRO"))
             self.win.request_properties(props)
         self.reset_pointer = True
 
+    def main_menu(self):
+        self.round.reset()
+        self.transition("MENU")
+        self.camera.set_pos_hpr(0, 1.8, -0.23, 14, 0, 0)
+        self.lighting.toggle_flashlight()
+        for enemy in self.round.active:
+            enemy.node.hide()
+
+    def play(self):
+        self.round.reset()
+        self.intro = 0
+        self.transition("INTRO")
+        self.menus.fade(0)
+
+    def replay(self):
+        if self.round.finished:
+            self.play()
+
+    def settings_page(self):
+        self.in_settings = True
+        self.menus.show("SETTINGS")
+
+    def close_settings(self):
+        self.in_settings = False
+        self.menus.show(self.state)
+
     def toggle_pause(self):
-        self.set_paused(not self.paused)
+        if self.in_settings:
+            self.close_settings()
+        elif self.state == "PAUSED":
+            self.resume()
+        elif self.state in ("INTRO", "PLAYING"):
+            self.previous = self.state
+            self.transition("PAUSED")
 
     def resume(self):
-        if self.paused:
-            self.set_paused(False)
+        if self.state == "PAUSED":
+            self.transition(self.previous)
 
     def toss(self):
-        if not self.paused and not self.round.finished:
+        if self.state == "PLAYING":
+            before = self.round.ornaments.held
             self.round.ornaments.toss(self.player)
+            self.round.thrown += before - self.round.ornaments.held
 
     def toggle_flashlight(self):
-        if not self.paused and not self.round.finished:
+        if self.state == "PLAYING":
             self.lighting.toggle_flashlight()
             self.round.audio.play("flashlight_click")
 
@@ -92,8 +161,8 @@ class Game(ShowBase):
         if win != self.win or not getattr(self, "interactive", False):
             return
         focused = win.get_properties().get_foreground()
-        if self.was_focused and not focused:
-            self.set_paused(True)
+        if self.was_focused and not focused and self.state in ("PLAYING", "INTRO"):
+            self.toggle_pause()
         self.was_focused = focused
 
     def mouse_look(self):
@@ -109,11 +178,35 @@ class Game(ShowBase):
             self.player.look(pointer.get_x() - cx, pointer.get_y() - cy)
         self.reset_pointer = False
 
+    def advance_intro(self, dt):
+        self.intro = min(3, self.intro + dt)
+        self.menus.fade(self.intro / 3)
+        self.lighting.update(dt, 0)
+        if self.intro >= 3 - 1e-8:
+            self.transition("PLAYING")
+
     def update(self, task):
         if self.round.finished:
             self.round.fade(self.clock.get_dt())
             return task.cont
-        if self.paused:
+        if self.state == "PAUSED":
+            return task.cont
+        if self.state == "MENU":
+            self.menu_time += self.clock.get_dt()
+            t = self.menu_time
+            self.camera.set_pos_hpr(
+                0.08 * sin(t * 0.24),
+                1.8 + 0.16 * sin(0.18 * t),
+                -0.23,
+                14 + 3 * sin(0.26 * t),
+                1.4 * sin(0.32 * t),
+                0,
+            )
+            self.lighting.update(self.clock.get_dt(), 0)
+            self.floor.decor.update({}, 0, t)
+            return task.cont
+        if self.state == "INTRO":
+            self.advance_intro(self.clock.get_dt())
             return task.cont
         dt = max(0, min(self.clock.get_dt(), 0.05))
         if self.interactive:
