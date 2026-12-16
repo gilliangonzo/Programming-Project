@@ -119,7 +119,7 @@ class Ornaments:
                 ):
                     ball.hide()
                     self.audio.play("ornament_shatter", ball)
-                    self.noise.emit_noise(ball.get_pos(), 14)
+                    self.noise.emit_noise(ball.get_pos(), 14, kind="ornament")
                     self.bursts[i] = (ball.get_pos(), 0)
                     del self.flights[i]
                     break

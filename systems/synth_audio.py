@@ -26,6 +26,10 @@ DURATIONS = {
     "glass_crunch": 0.46,
     "door_creak": 0.48,
     "house_creak": 1.65,
+    "gift_pulse": 1.5,
+    "yob_jingle": 0.42,
+    "gingerbread_screech": 0.65,
+    "steam_vent": 0.73,
 }
 
 
@@ -119,6 +123,23 @@ def synth(name):
         s = np.tanh(
             sum(tone(f - 13 * t) for f in (58, 94, 177, 188, 293, 815)) + 0.51 * noise
         ) * env(2.7)
+    elif name == "gift_pulse":
+        s = sum(
+            (0.74 * bell(f) + 0.26 * bell(f * 1.012)) * env(5.8, i * 0.23)
+            for i, f in enumerate((622, 440, 466))
+        )
+    elif name == "yob_jingle":
+        s = sum(
+            (bell(f) + 0.07 * noise) * env(22, delay)
+            for f, delay in ((1127, 0.012), (1537, 0.068), (1292, 0.12))
+        )
+    elif name == "gingerbread_screech":
+        sweep = tone(780 + 880 * t - 2400 * t**2 + 9 * tone(32))
+        s = np.tanh(sweep + 0.6 * tone(1510 + 300 * t) + 0.35 * noise)
+        s *= (1 - np.exp(-t * 150)) * np.exp(-t * 3.4)
+    elif name == "steam_vent":
+        hiss = np.diff(noise, prepend=0)
+        s = (hiss + 0.4 * tone(1120 - 620 * t)) * (1 - np.exp(-t * 68)) * np.exp(-t * 4.8)
     else:
         notes = (
             (659, 988, 784) if name == "task_complete" else (659, 644, 988, 784, 740, 494, 622, 466)

@@ -76,6 +76,7 @@ class Menus:
         result = self.page("RESULT")
         self.title = self.header(result, "Escaped")
         self.grade = self.text(result, "", 0.73, 0.39, 0.23, RED, 1)
+        self.gift_bonus = self.text(result, "", 0.73, 0.29, 0.032, BONE, align=TextNode.A_center)
         self.stats = []
         for i, label in enumerate(("TIME", "HITS TAKEN", "ORNAMENTS THROWN", "MONSTERS SABOTAGED")):
             self.text(result, label, -1.16, 0.197 - i * 0.122, 0.05, GRAY)
@@ -178,7 +179,7 @@ class Menus:
         )
         self.text(
             page,
-            "Sprint+Ctrl  Slide    |    Space  Vault Table    |    E  Doors / Interact    |    C / MMB  Look Back    |    X  180° Turn",
+            "Sprint+Ctrl  Slide    |    Space  Vault / Splice    |    1/2/3  Breaker    |    G  Drop Gift    |    C / MMB  Look Back    |    X  180° Turn",
             -1.16,
             -0.832,
             0.041,
@@ -203,6 +204,7 @@ class Menus:
     def summary(self, r, won):
         self.title.node().set_text("Escaped" if won else "Game over")
         self.grade.node().set_text(r.grade() if won else "")
+        self.gift_bonus.node().set_text("CURSED GIFT RECOVERED" if won and r.gift_recovered else "")
         for path, value in zip(
             self.stats,
             (

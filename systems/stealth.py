@@ -22,6 +22,15 @@ class Hiding:
         return crouched and not flashlight_on and self.zone_at(position) is not None
 
 
+class NoiseEvent(tuple):
+    """A point and radius, with an optional cue for enemy behavior."""
+
+    def __new__(cls, point, radius, kind):
+        event = super().__new__(cls, (point, radius))
+        event.kind = kind
+        return event
+
+
 class Noise:
     def __init__(self):
         self.events = []
@@ -32,6 +41,6 @@ class Noise:
             self.emit_noise(player.body.get_pos(), 9 if player.scrape else 8)
         hazards.update(dt, player, self, audio)
 
-    def emit_noise(self, pos, radius):
+    def emit_noise(self, pos, radius, *, kind=None):
         if radius > 0:
-            self.events.append(((pos[0], pos[1]), radius))
+            self.events.append(NoiseEvent((pos[0], pos[1]), radius, kind))

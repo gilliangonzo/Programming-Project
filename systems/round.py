@@ -5,6 +5,7 @@ from panda3d.core import Vec4
 from entities.gingerbread import Gingerbread
 from entities.yob import Yob
 from systems.audio import Audio
+from systems.gift import CursedGift
 from systems.ornaments import Ornaments
 from systems.sabotage import Sabotage
 from systems.stealth import Noise
@@ -22,6 +23,7 @@ class Round:
         for door in game.floor.doors:
             door.effects = self.sabotage
         self.tasks = Tasks(game.floor, self.noise, self.audio)
+        self.gift = CursedGift(game.floor, self.noise, self.audio)
         points = [(p["x"], p["y"]) for p in game.floor.spec["patrol_waypoints"]]
         models = assets / "models"
         spawn = game.floor.spec["yob_spawn"]
@@ -38,6 +40,7 @@ class Round:
         first = Gingerbread(game.floor, models, routes[0])
         second = Gingerbread(game.floor, models, routes[1], first.routes)
         self.enemies = [self.yob, first, second]
+        first.on_alarm = second.on_alarm = self.on_alarm
         for i, e in enumerate(self.enemies):
             e.slot = i
         self.ui = RoundUI(game)
@@ -58,18 +61,32 @@ class Round:
         )
         return max(clear, key=lambda p: dist(p, pos))
 
+    def activate_yob(self, spawn):
+        pos = self.game.player.body.get_pos().xy
+        self.yob.node.set_pos(*spawn, 0)
+        self.yob.node.look_at(*pos, 0)
+        self.yob.node.show()
+        self.active.append(self.yob)
+        self.audio.play("yob_step", self.yob.node)
+        self.yob.step = self.yob.stride
+
+    def on_alarm(self, origin, last_seen):
+        self.noise.emit_noise(origin, 22, kind="alarm")
+        if self.yob not in self.active:
+            nearby = [p for p in self.points if 8 <= dist(p, last_seen) and dist(p, origin.xy) <= 22]
+            if nearby:
+                spawn = self.spawn_point(self.yob, nearby, last_seen)
+                self.activate_yob(spawn)
+        if self.yob in self.active and dist(self.yob.node.get_pos().xy, origin.xy) <= 22:
+            self.yob.investigate_alert(last_seen)
+
     def advance(self, count):
         game = self.game
         self.stage = game.lighting.stage = count
-        if count == 1:
+        if count == 1 and self.yob not in self.active:
             pos = game.player.body.get_pos().xy
             spawn = self.spawn_point(self.yob, self.points, pos)
-            self.yob.node.set_pos(*spawn, 0)
-            self.yob.node.look_at(*pos, 0)
-            self.yob.node.show()
-            self.active.append(self.yob)
-            self.audio.play("yob_step", self.yob.node)
-            self.yob.step = self.yob.stride
+            self.activate_yob(spawn)
             game.hud.notice.node().set_text("Something heavy stepped onto the floorboards...")
             self.warning = 3.7
         if count == 2:
@@ -131,10 +148,12 @@ class Round:
                 return
             door.start(action)
             slam = action == "SLAM"
+            if slam:
+                player.shake = max(player.shake, 0.16)
             self.audio.play("door_slam" if slam else "door_creak", door.node)
             self.noise.emit_noise(door.center, 11 if slam else 3)
 
-    def update(self, dt, held):
+    def update(self, dt, held, task_keys=()):
         game = self.game
         player = game.player
         self.elapsed += dt
@@ -150,11 +169,12 @@ class Round:
                 self.audio.play("footstep_wood")
                 self.step_delay = 0.154
         self.ornaments.update(dt)
-        # Compare the oven and the pantry door before consuming the same E press.
+        # Let the closer door win when the player is outside an active station.
         point = player.body.get_pos().xy
         door = self.nearby_door(player)
         reach = dist(point, door.center) if door and not self.tasks.active else 1.25
-        working = any(
+        was_working = self.tasks.active is not None
+        working = was_working or any(
             a["id"] not in self.tasks.done and dist(point, (a["x"], a["y"])) <= min(0.72, reach)
             for a in self.tasks.anchors
         )
@@ -165,18 +185,30 @@ class Round:
         else:
             prompt = self.sabotage.interact(player, dt, held, held and not self.held)
         self.sabotage.update(dt, player, self.elapsed)
-        won = self.tasks.update(dt, player, held and not prompt and not self.sabotage.target, reach)
+        won = self.tasks.update(
+            dt, player, held and not prompt and not self.sabotage.target, reach, keys=task_keys
+        )
         if prompt:
             self.tasks.prompt = prompt
-            self.tasks.progress = 0
-        self.interact_nearby(player, held, door)
+        if was_working or self.tasks.active:
+            self.tap = None
+        elif (
+            not self.tasks.prompt.startswith("[E]") and not self.sabotage.target
+            and self.gift.nearby(player)
+        ):
+            self.tasks.prompt = "[E] TAKE CURSED GIFT"
+            if held and not self.held:
+                self.gift.take(player)
+        else:
+            self.interact_nearby(player, held, door)
+        self.gift.update(dt, player)
         for door in game.floor.doors:
             door.update(dt, player, self.active)
         self.held = held
         while self.stage < len(self.tasks.done):
             self.advance(self.stage + 1)
-        game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed)
-        self.ui.update(self.tasks, self.sabotage.progress)
+        game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches)
+        self.ui.update(self.tasks, self.sabotage.progress, self.gift.carried)
         if won:
             self.finish(None)
             return
@@ -217,12 +249,12 @@ class Round:
                 self.audio.stop("heartbeat")
         self.audio.update()
         hud = game.hud
-        hud.shade.set_color(
-            0.34 + 0.19 * sin(6.75 * self.elapsed) + max(0, player.burst - 1) if stress else 0,
-            0,
-            0,
-            1,
-        )
+        chase = self.yob.state == "CHASE" and self.yob in self.active
+        edge = 0.34 + 0.19 * sin(6.75 * self.elapsed) + max(0, player.burst - 1) if stress else 0
+        if chase:
+            beat = max(0, sin(14.3 * self.elapsed))
+            edge = max(edge, 0.12 + 0.3 * beat**4)
+        hud.shade.set_color(edge, 0, 0, 1)
         hud.dot.set_scale(1.8 if self.tasks.prompt.startswith("[E]") else 1)
         inventory = (self.stage, self.ornaments.held, self.sabotage.held)
         if inventory != self.inventory:
@@ -234,10 +266,11 @@ class Round:
             hud.notice.node().set_text("")
         self.warning -= dt
         t = self.elapsed
-        strength = max(0, 1 - dist(pos, self.yob.node.get_pos()) / 7) if self.stage else 0
+        strength = max(0, 1 - dist(pos, self.yob.node.get_pos()) / 7) if self.yob in self.active else 0
         dip = strength * (0.14 + 0.11 * sin(33 * t) + 0.69 * max(0, sin(21 * t) + sin(47 * t) - 1))
         self.light.set_color(self.color * (1 - dip))
         game.lighting.cone.set_color_scale(1, 0.68, 0.34, 0.004 * (1 - dip))
+        game.floor.decor.track_portraits(game.lighting.flashlight, game.lighting.flashlight_on, dt)
 
     def finish(self, enemy):
         game = self.game
@@ -247,16 +280,20 @@ class Round:
             self.audio.play("jumpscare", game.player.body)
             self.flash = 1
         self.finished = True
+        self.gift_recovered = enemy is None and self.gift.recovered(game.player)
         game.menus.summary(self, enemy is None)
         game.transition("GAME_OVER" if enemy else "VICTORY")
         self.fade(0)
 
     def grade(self):
+        tiers = ("C", "B", "A", "S", "S+")
         if not self.hits and self.elapsed <= 90:
-            return "S"
-        if not self.hits or self.hits == 1 and self.elapsed <= 120:
-            return "A"
-        return "B" if self.hits <= 2 else "C"
+            tier = 3
+        elif not self.hits or self.hits == 1 and self.elapsed <= 120:
+            tier = 2
+        else:
+            tier = 1 if self.hits <= 2 else 0
+        return tiers[tier + self.gift_recovered]
 
     def fade(self, dt):
         self.flash = max(0, self.flash - dt * 5)
@@ -271,6 +308,8 @@ class Round:
         game = self.game
         self.audio.stop()
         self.tasks.reset()
+        self.gift.reset()
+        self.gift_recovered = False
         self.noise.events.clear()
         self.finished = False
         self.elapsed = self.flash = 0
@@ -294,6 +333,8 @@ class Round:
         game.hud.notice.node().set_text("")
         game.hud.alpha = 0
         game.floor.decor.update({}, 0, 0)
+        game.floor.decor.reset_portraits()
+        game.lighting.reset_atmosphere()
         game.lighting.update(0, 0)
         game.camera.set_pos_hpr(0, 0, 0, 0, 0, 0)
         if not game.lighting.flashlight_on:

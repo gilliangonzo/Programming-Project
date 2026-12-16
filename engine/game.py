@@ -1,3 +1,4 @@
+from functools import partial
 from math import sin
 from pathlib import Path
 
@@ -52,6 +53,7 @@ class Game(ShowBase):
         self.lighting = Lighting(self, self.player, self.floor.spec["props"])
         self.hiding = self.floor.hiding
         self.hud = Hud(self)
+        self.task_keys = []
         self.clock = ClockObject.get_global_clock()
         self.interactive = isinstance(self.win, GraphicsWindow)
         self.was_focused = self.interactive and self.win.get_properties().get_foreground()
@@ -63,8 +65,13 @@ class Game(ShowBase):
             self.apply(key)
         self.main_menu()
         self.accept("r", self.replay)
-        self.accept("escape", self.toggle_pause)
+        self.accept("escape", self.cancel_task_or_pause)
         self.accept("q", self.toss)
+        for prefix in ("", "shift-", "control-", "shift-control-", "control-shift-"):
+            self.accept(prefix + "g", self.drop_gift)
+            self.accept(prefix + "space", partial(self.task_key, "space"))
+        for key in (1, 2, 3):
+            self.accept(str(key), partial(self.task_key, key))
         self.accept("mouse3", self.toss)
         if self.interactive:
             self.buttonThrowers[0].node().set_modifier_buttons(ModifierButtons())
@@ -115,13 +122,14 @@ class Game(ShowBase):
             enemy.node.hide()
 
     def play(self):
+        self.task_keys.clear()
         self.round.reset()
         self.intro = 0
         self.transition("INTRO")
         self.menus.fade(0)
 
     def replay(self):
-        if self.round.finished:
+        if self.round.finished or self.state == "PLAYING":
             self.play()
 
     def settings_page(self):
@@ -132,12 +140,21 @@ class Game(ShowBase):
         self.in_settings = False
         self.menus.show(self.state)
 
+    def cancel_task_or_pause(self):
+        if self.state == "PLAYING" and self.round.tasks.active:
+            self.round.tasks.cancel()
+            self.task_keys.clear()
+        else:
+            self.toggle_pause()
+
     def toggle_pause(self):
         if self.in_settings:
             self.close_settings()
         elif self.state == "PAUSED":
             self.resume()
         elif self.state in ("INTRO", "PLAYING"):
+            self.round.tasks.cancel()
+            self.task_keys.clear()
             self.previous = self.state
             self.transition("PAUSED")
 
@@ -150,6 +167,14 @@ class Game(ShowBase):
             before = self.round.ornaments.held
             self.round.ornaments.toss(self.player)
             self.round.thrown += before - self.round.ornaments.held
+
+    def drop_gift(self):
+        if self.state == "PLAYING":
+            self.round.gift.drop(self.player)
+
+    def task_key(self, key):
+        if self.state == "PLAYING" and self.round.tasks.active:
+            self.task_keys.append(key)
 
     def toggle_flashlight(self):
         if self.state == "PLAYING":
@@ -219,20 +244,25 @@ class Game(ShowBase):
                 int(forward) - int(back),
                 sprint=down(KeyboardButton.shift()),
                 crouch=down(KeyboardButton.control()),
-                vault=down(KeyboardButton.space()),
+                vault=down(KeyboardButton.space()) and self.round.tasks.active != "T3",
                 turn=down(KeyboardButton.ascii_key("x")),
                 glance=down(KeyboardButton.ascii_key("c")) or down(MouseButton.two()),
             )
-            self.player.hand.update(
-                dt, self.player, int(right) - int(left), self.player.sprinting, self.camLens
-            )
+        else:
+            left = right = False
         self.lighting.update(dt, self.player.motion)
         self.player.is_hidden = self.hiding.is_hidden(
             self.player.body.get_pos(),
             crouched=self.player.crouched,
             flashlight_on=self.lighting.flashlight_on,
         )
-        self.round.update(dt, self.interactive and down(KeyboardButton.ascii_key("e")))
+        self.round.update(dt, self.interactive and down(KeyboardButton.ascii_key("e")), self.task_keys)
+        self.task_keys.clear()
+        if self.state == "PLAYING":
+            self.player.hand.update(
+                dt, self.player, int(right) - int(left), self.player.sprinting, self.camLens,
+                chased=self.round.yob in self.round.active and self.round.yob.state == "CHASE",
+            )
         self.player.is_hidden &= not any(e.witnessed for e in self.round.active)
         self.hud.update(self.player.stamina, self.player.is_hidden)
         return task.cont

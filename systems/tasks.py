@@ -4,6 +4,11 @@ from systems.navigation import clear_view
 
 
 class Tasks:
+    TARGET_SWITCHES = (True, False, True)
+    PRESSURE_ZONE = (0.57, 0.73)
+    SPLICE_ZONE = (0.55, 0.69)
+    PROMPTS = {"T1": "HOLD TO PRESSURIZE", "T2": "OPEN BREAKER", "T3": "HOLD TO CHARGE LIGHTS"}
+
     def __init__(self, floor, noise, audio):
         self.floor, self.noise, self.audio = floor, noise, audio
         self.anchors = floor.spec["task_anchors"]
@@ -25,61 +30,99 @@ class Tasks:
         self.unlocked = False
         self.done = set()
         self.saved = {}
-        self.active = None
-        self.progress = 0
+        self.switches = [not target for target in self.TARGET_SWITCHES]
         self.prompt = ""
+        self.spark = 0
+        self.held = False
+        self.cancel()
+
+    def cancel(self):
+        self.active = None
+        self.phase = 0
+
+    @property
+    def needle(self):
+        return 1 - abs(self.phase % 2 - 1)
 
     def unlock(self, point):
-        collision = self.floor.collision
-        collision.remove_box(self.floor.exit_bounds)
+        self.floor.collision.remove_box(self.floor.exit_bounds)
         self.floor.exit_panel.hide()
         self.unlocked = True
         self.noise.emit_noise(point, 40)
         self.audio.play("exit_alarm", loop=True)
 
-    def update(self, dt, player, held, reach=1.25):
+    def score(self, point, amount=1):
+        station = self.active
+        self.saved[station] = self.saved.get(station, 0) + amount
+        if self.saved[station] == 3:
+            self.done.add(station)
+            self.audio.play("task_complete", self.sources[station])
+            self.cancel()
+            self.prompt = ""
+            if len(self.done) == len(self.anchors):
+                self.unlock(point)
+        else:
+            self.audio.play("task_tick", self.sources[station])
+
+    def update(self, dt, player, held, reach=1.25, *, keys=()):
         point = tuple(player.body.get_pos().xy)
+        pressed, released = held and not self.held, self.held and not held
+        self.held = held
+        self.spark = max(0, self.spark - dt)
         if self.unlocked:
             self.prompt = "Front exit open   /   Return to Grand Entry Foyer"
             return dist(point, self.exit) < 0.65
-        nearby = next(
+
+        selected = next(
             (
-                a
+                a["id"]
                 for a in self.anchors
                 if a["id"] not in self.done
                 and dist(point, (a["x"], a["y"])) <= reach
                 and clear_view(
                     self.floor.collision.bounds,
-                    (*point, player.eye),
+                    (*point, player.eye + player.body.get_z()),
                     self.sources[a["id"]].get_pos(),
                 )
             ),
             None,
         )
-        self.prompt = ""
-        if nearby:
-            self.prompt = (
-                "[E] "
-                + {"T1": "TURN OVEN VALVE", "T2": "REWIRE BREAKER", "T3": "LIGHT THE DEAD TREE"}[
-                    nearby["id"]
-                ]
-            )
-        selected = nearby["id"] if nearby else None
-        self.progress = self.saved.get(selected, 0)
-        active = selected if held else None
-        self.active = active
-        if active:
-            if int(self.progress * 2) != int((self.progress + dt) * 2) or not self.progress:
-                self.audio.play("task_tick", self.sources[active])
-                self.noise.emit_noise(point, 7)
-            self.progress += dt
-            self.saved[active] = self.progress
-            if self.progress >= 3 - 1e-8:
-                self.done.add(active)
-                self.saved[active] = 3
-                self.audio.play("task_complete")
-                self.progress = 0
-                self.active = None
-                if len(self.done) == len(self.anchors):
-                    self.unlock(point)
+        self.prompt = "[E] " + self.PROMPTS[selected] if selected else ""
+        if self.active and self.active != selected:
+            self.cancel()
+        if pressed and selected and not self.active:
+            self.active = selected
+
+        if self.active == "T2":
+            for key in keys:
+                if key not in (1, 2, 3):
+                    continue
+                self.switches[key - 1] = not self.switches[key - 1]
+                self.audio.play("task_tick", self.sources["T2"])
+                if tuple(self.switches) == self.TARGET_SWITCHES:
+                    self.score(point, 3)
+                    break
+        elif self.active == "T1":
+            if held:
+                self.phase += dt * 1.06
+            elif released:
+                if self.PRESSURE_ZONE[0] <= self.needle <= self.PRESSURE_ZONE[1]:
+                    self.score(point)
+                else:
+                    self.audio.play("steam_vent", self.sources["T1"])
+                    self.noise.emit_noise(point, 14, kind="task")
+                self.cancel()
+        elif self.active == "T3":
+            if held:
+                self.phase += dt * 0.98
+                if "space" in keys:
+                    if self.SPLICE_ZONE[0] <= self.needle <= self.SPLICE_ZONE[1]:
+                        self.score(point)
+                    else:
+                        self.spark = 0.19
+                        self.audio.play("sabotage_zap", self.sources["T3"])
+                        self.noise.emit_noise(point, 12, kind="task")
+                    self.phase = 0
+            elif released:
+                self.cancel()
         return False

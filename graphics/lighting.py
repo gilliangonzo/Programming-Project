@@ -1,4 +1,5 @@
 from math import sin
+from random import Random
 
 import simplepbr
 from panda3d.core import (
@@ -6,14 +7,104 @@ from panda3d.core import (
     BitMask32,
     ColorBlendAttrib,
     Fog,
+    Geom,
+    GeomNode,
+    GeomPoints,
+    GeomVertexData,
+    GeomVertexFormat,
+    GeomVertexWriter,
     PerspectiveLens,
     PointLight,
     Shader,
+    ShaderAttrib,
     Spotlight,
     TransparencyAttrib,
 )
 
 from graphics.geometry import surface, turn
+
+DUST_SHADER = Shader.make(
+    Shader.SL_GLSL,
+    """
+#version 120
+uniform mat4 p3d_ModelViewProjectionMatrix;
+uniform vec3 beamOrigin;
+uniform vec3 beamForward;
+uniform float elapsed;
+attribute vec4 p3d_Vertex;
+varying float visibility;
+void main() {
+    vec4 mote = p3d_Vertex;
+    float phase = mote.x * 2.1 + mote.y * 0.9;
+    mote.x += sin(elapsed * 0.48 + phase) * 0.16;
+    mote.y += cos(elapsed * 0.34 + phase) * 0.14;
+    mote.z += sin(elapsed * 0.65 + phase) * 0.13;
+    vec3 delta = mote.xyz - beamOrigin;
+    float distanceSquared = dot(delta, delta);
+    float depth = dot(delta, beamForward);
+    if (depth <= 0.0 || distanceSquared > 121.0 || depth * depth < 0.8464 * distanceSquared) {
+        visibility = 0.0;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    float distanceToBeam = sqrt(distanceSquared);
+    float alignment = depth / max(0.01, distanceToBeam);
+    visibility = 0.36 * smoothstep(0.92, 0.99, alignment)
+        * smoothstep(0.35, 1.35, distanceToBeam)
+        * (1.0 - smoothstep(4.0, 11.0, distanceToBeam));
+    gl_Position = p3d_ModelViewProjectionMatrix * mote;
+}
+""",
+    """
+#version 120
+varying float visibility;
+void main() {
+    if (visibility < 0.012) discard;
+    gl_FragColor = vec4(0.86, 0.73, 0.54, visibility);
+}
+""",
+)
+
+
+def flashlight_dust(scene, floor):
+    rng = Random(52)
+    size = floor.spec["tile_size"]
+    data = GeomVertexData("dust-motes", GeomVertexFormat.get_v3(), Geom.UH_static)
+    positions = GeomVertexWriter(data, "vertex")
+    points = GeomPoints(Geom.UH_static)
+    for x, y in sorted(floor.tiles):
+        for _ in range(12):
+            positions.add_data3(
+                (x + rng.random()) * size, (y + rng.random()) * size, rng.uniform(0.3, 2.3)
+            )
+            points.add_vertex(positions.get_write_row() - 1)
+    points.close_primitive()
+    geometry = Geom(data)
+    geometry.add_primitive(points)
+    node = GeomNode("flashlight-dust")
+    node.add_geom(geometry)
+    dust = scene.attach_new_node(node)
+    dust.set_shader(DUST_SHADER)
+    dust.set_render_mode_thickness(2)
+    dust.set_transparency(TransparencyAttrib.M_alpha)
+    dust.set_depth_write(False)
+    dust.hide(BitMask32.bit(2))
+    return dust
+
+
+def use_squared_fog(scene):
+    # simplepbr 0.13 reads the Panda fog density but hardcodes an exponential curve.
+    attrib = scene.get_attrib(ShaderAttrib)
+    original = attrib.get_shader()
+    fragment = original.get_text(Shader.ST_fragment)
+    linear_exponent = "exp(fog_distance * p3d_Fog.density)"
+    if linear_exponent in fragment:
+        squared_exponent = "exp(pow(fog_distance * p3d_Fog.density, 2.0))"
+        shader = Shader.make(
+            Shader.SL_GLSL, original.get_text(Shader.ST_vertex),
+            fragment.replace(linear_exponent, squared_exponent, 1),
+        )
+        scene.set_attrib(attrib.set_shader(shader, attrib.get_shader_priority()))
 
 # Soften the silhouette at grazing angles and fade before the end cap.
 MIST = Shader.make(
@@ -85,11 +176,11 @@ class Lighting:
             use_normal_maps=True,
             msaa_samples=base.preset[1],
         )
+        use_squared_fog(self.scene)
         base.set_background_color(0.010, 0.015, 0.024)
-        fog = Fog("Cold haze")
-        fog.set_color(0.010, 0.015, 0.024)
-        fog.set_exp_density(0.053)
-        self.scene.set_fog(fog)
+        self.fog = Fog("Cold haze")
+        self.fog.set_color(0.010, 0.015, 0.024)
+        self.reset_atmosphere()
 
         ambient = AmbientLight("Cold ambient")
         ambient.set_color((0.029, 0.035, 0.047, 1))
@@ -107,6 +198,7 @@ class Lighting:
         spot.set_camera_mask(BitMask32.bit(2))
         self.flashlight = player.view.attach_new_node(spot)
         self.flashlight.set_pos(0.13, 0.11, -0.09)
+        self.dust = flashlight_dust(self.scene, base.floor)
         self.cone = beam(self.flashlight, (0, 0.18, 0), 5, 1.83, 0.009)
         self.cone.set_p(-90)
         self.decor = base.floor.decor
@@ -169,10 +261,19 @@ class Lighting:
         self.player.flashlight_on = not self.flashlight_on
         if self.flashlight_on:
             self.cone.show()
+            self.dust.show()
+            self.dust.hide(BitMask32.bit(2))
             self.scene.set_light(self.flashlight)
         else:
             self.cone.hide()
+            self.dust.hide()
             self.scene.clear_light(self.flashlight)
+
+    def reset_atmosphere(self):
+        self.elapsed = 0
+        self.fog.set_mode(Fog.M_exponential_squared)
+        self.fog.set_exp_density(0.028)
+        self.scene.set_fog(self.fog)
 
     def update(self, dt, motion):
         pos = self.player.body.get_pos()
@@ -189,6 +290,10 @@ class Lighting:
         self.elapsed += dt
         t = self.elapsed
         self.flashlight.set_hpr(sin(t * 7) * 1.6 * motion, -2 + sin(t * 13) * 0.9 * motion, 0)
+        if self.flashlight_on:
+            self.dust.set_shader_input("elapsed", t)
+            self.dust.set_shader_input("beamOrigin", self.flashlight.get_pos(self.scene))
+            self.dust.set_shader_input("beamForward", self.flashlight.get_quat(self.scene).get_forward())
         for light, rgb, phase in self.warm_lights:
             flicker = 0.85 + 0.11 * sin(t * 8 + phase) + 0.08 * sin(t * 19 + 2 * phase)
             if light.get_name() == "pendant":

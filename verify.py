@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from panda3d.core import ClockObject, GeomVertexReader, load_prc_file_data
+from panda3d.core import ClockObject, Fog, GeomVertexReader, Shader, load_prc_file_data
 
 from engine.game import Game
 from engine.settings import PRESETS, load
@@ -499,6 +499,139 @@ def check_mansion(g):
     print("PASS: all table approaches, wardrobe, slide and crouch, flashlight and enemy visibility")
 
 
+def check_horror(g):
+    f, p, r = g.floor, g.player, g.round
+    tasks, gift, boss = r.tasks, r.gift, r.yob
+    g.play()
+    g.advance_intro(3)
+    anchors = {a["id"]: (a["x"], a["y"], a["z"]) for a in tasks.anchors}
+
+    def update(held, dt=0.01):
+        r.update(dt, held, g.task_keys)
+        g.task_keys.clear()
+
+    p.body.set_pos(*anchors["T2"])
+    update(True)
+    assert tasks.active == "T2" and not r.ui.switches.is_hidden()
+    g.messenger.send("1")
+    update(False)
+    assert tasks.switches[0] and "TARGET" in r.ui.switch_labels[0].node().get_text()
+    g.messenger.send("escape")
+    assert tasks.active is None and g.state == "PLAYING"
+    update(True)
+    for key in ("2", "3"):
+        g.messenger.send(key)
+        update(False)
+    assert "T2" in tasks.done and r.stage == 1
+
+    p.body.set_pos(*anchors["T1"])
+    tasks.update(0.03, p, True)
+    tasks.update(0, p, False)
+    assert r.noise.events[-1][1] == 14 and r.noise.events[-1].kind == "task"
+    assert not tasks.saved.get("T1")
+    for segment in range(1, 4):
+        for _ in range(12):
+            tasks.update(0.05, p, True)
+        tasks.update(0, p, False)
+        assert tasks.saved["T1"] == segment
+        if segment == 1:
+            tasks.update(0.05, p, True)
+            tasks.update(0, p, False)
+            assert r.noise.events[-1][1] == 14 and tasks.saved["T1"] == 1
+
+    p.body.set_pos(*anchors["T3"])
+    tasks.update(0.05, p, True, keys=("space",))
+    assert tasks.spark and r.noise.events[-1][1] == 12 and not tasks.saved.get("T3")
+    p.body.set_pos(26, 7, 0)
+    tasks.update(0.05, p, True)
+    assert tasks.active is None
+    p.body.set_pos(*anchors["T3"])
+    tasks.update(0, p, False)
+    for splice in range(1, 4):
+        for _ in range(11):
+            tasks.update(0.05, p, True)
+        tasks.update(0.05, p, True, keys=("space",))
+        assert tasks.saved["T3"] == splice
+    assert tasks.unlocked and f.exit_panel.is_hidden() and len(tasks.done) == 3
+    print("PASS: switch controls, cancel, pressure and splice timing, 14m/12m failures, exit at 3/3")
+
+    assert f.room_at(gift.home[:2]) == "pantry"
+    assert not f.collision.blocked(*gift.home, p.standing_eye, p.radius)
+    p.body.set_pos(*gift.home)
+    update(False)
+    update(True)
+    assert gift.carried and p.carrying_gift and not r.ui.gift.is_hidden()
+    for carried in (True, False):
+        p.body.set_pos_hpr(12, 4, 0, 0, 0, 0)
+        p.move(0.05, 0, 1, sprint=True, crouch=False)
+        assert abs(p.speed - p.SPRINT_SPEED * (0.88 if carried else 1)) < 1e-4
+        if carried:
+            g.messenger.send("shift-g")
+            assert not gift.carried and not p.carrying_gift and not gift.root.is_hidden()
+    assert gift.recovered(p)
+    p.body.set_pos(8.45, 2, 0)
+    update(False)
+    assert g.state == "VICTORY" and r.gift_recovered and r.grade() == "S+"
+    assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT RECOVERED"
+    g.messenger.send("r")
+    g.advance_intro(3)
+
+    # A floor pulse pulls the boss from just inside the advertised radius.
+    gift.update(4.49, p)
+    assert not r.noise.events
+    gift.update(0.01, p)
+    point, radius = r.noise.events[-1]
+    assert radius == 16 and dist(point, gift.home[:2]) < 1e-5
+    boss.node.set_pos(point[0], point[1] - 16.25, 0)
+    boss.update(0, p, None, r.noise.events, r.audio)
+    assert boss.state == "PATROL"
+    boss.node.set_pos(24, 23, 0)
+    assert dist(point, boss.node.get_pos().xy) < radius
+    boss.update(0.01, p, None, r.noise.events, r.audio)
+    assert boss.state == "INVESTIGATE" and boss.target == point
+    r.noise.events.clear()
+    boss.reset()
+    boss.node.set_pos(24, 23, 0)
+    p.body.set_pos(*gift.home)
+    p.is_hidden = True
+    gift.take(p)
+    gift.update(gift.INTERVAL, p)
+    boss.update(0.01, p, None, r.noise.events, r.audio)
+    assert boss.state == "INVESTIGATE" and boss.target == point
+    gift.drop(p)
+    p.is_hidden = False
+    r.noise.events.clear()
+    boss.reset()
+
+    frame, eyes = f.decor.portraits[0]
+    light = g.lighting.flashlight
+    target = frame.get_pos(f.root)
+    p.body.set_pos(target.x + 0.75, target.y - 2, 0)
+    light.look_at(f.root, target)
+    f.decor.track_portraits(light, False, 0.2)
+    assert all(pupil.get_pos() != center for pupil, center in eyes)
+    assert clear_view(f.collision.bounds, light.get_pos(f.root), target)
+    f.decor.track_portraits(light, True, 0.01)
+    assert all(pupil.get_pos() == center for pupil, center in eyes)
+    light.set_h(light.get_h() + 180)
+    f.decor.track_portraits(light, True, 0.2)
+    assert all(pupil.get_pos() != center for pupil, center in eyes)
+    g.lighting.fog.set_exp_density(0.1)
+    g.messenger.send("r")
+    g.advance_intro(3)
+    assert all(pupil.get_pos() == center for pupil, center in eyes)
+    assert g.lighting.fog.get_mode() == Fog.M_exponential_squared
+    assert abs(g.lighting.fog.get_exp_density() - 0.028) < 1e-6
+    assert "exp(pow(fog_distance" in g.render.get_shader().get_text(Shader.ST_fragment)
+    assert gift.root.get_pos().almost_equal(gift.home) and not gift.carried
+    assert not tasks.saved and not tasks.done and not tasks.unlocked and not r.gift_recovered
+    for _ in range(6):
+        p.hand.update(0.1, p, 0, False, g.camLens, chased=True)
+    assert abs(g.camLens.get_hfov() - (p.fov + 6)) < 0.05
+    g.camLens.set_fov(p.fov)
+    print("PASS: gift pickup/drop, 12% sprint penalty, 16m lure, S+ extraction, portrait tracking and R reset")
+
+
 def verify(g):
     r, p, f = g.round, g.player, g.floor
     for _ in range(4):
@@ -599,10 +732,12 @@ def verify(g):
     for on in (False, True):
         g.messenger.send("f")
         assert g.render.has_light(spot) == on and p.flashlight_on == on
+        assert g.lighting.dust.is_hidden() != on
     assert not clear_view(f.collision.bounds, (15, 5, 0.75), (17, 5, 1.65))
     assert clear_view(f.collision.bounds, (15, 6, 0.75), (17, 6, 1.65))
     assert not clear_view(f.collision.bounds, (4, 14.75, 0.75), (4, 14.75, 1.65))
     print("PASS: one shadow caster, F, wall/door & table LOS")
+    check_horror(g)
     assert len(r.active) == 1 and r.yob.node.is_hidden()
     cookie = r.active[0]
     assert [
@@ -613,9 +748,18 @@ def verify(g):
     for _ in range(10):
         r.update(0.05, False)
     assert p.hp == 2
+    last_seen = tuple(p.body.get_pos().xy)
+    assert not cookie.update(0.05, p, None, r.noise.events, r.audio)
+    assert cookie.state == "ALARM" and cookie.alarm_pause == 0.6
+    assert r.noise.events[-1][1] == 22 and r.noise.events[-1].kind == "alarm"
+    assert r.yob in r.active and r.yob.state == "INVESTIGATE" and r.yob.target == last_seen
+    for _ in range(11):
+        r.update(0.05, False)
+        assert p.hp == 2
     r.update(0.05, False)
     assert p.hp == 1 and cookie.stun == 3 and p.burst == 1.4
-    cookie.reset()
+    r.reset()
+    cookie = r.active[0]
     p.safe_time = 24.99
     r.update(0.05, False)
     assert p.hp == 2
@@ -623,7 +767,7 @@ def verify(g):
     cookie.search = 0.01
     cookie.update(0.02, p, None, [], r.audio)
     assert cookie.state == "PATROL" and f.room_at(cookie.target) != f.room_at(cookie.node.get_pos())
-    print("PASS: 0.55s reaction, damage, recovery and anti-camping")
+    print("PASS: 0.55s detection, 0.6s alarm pause, 22m Yob dispatch, damage and recovery")
     r.update(0.01, True)
     assert r.ornaments.held == 1
     g.messenger.send("q")
@@ -641,13 +785,17 @@ def verify(g):
             [(a["id"], a["x"], a["y"]) for a in r.tasks.anchors], 1
         ):
             p.body.set_pos(x, y, 0)
-            for _ in range(20):
-                r.tasks.update(0.05, p, True)
             r.tasks.update(0.05, p, False)
-            assert abs(r.tasks.saved[task] - 1) < 1e-6
-            for _ in range(39):
-                r.tasks.update(0.05, p, True)
-            r.update(0.05, True)
+            if task == "T2":
+                r.tasks.update(0.05, p, True, keys=(1, 2, 3))
+            else:
+                for _ in range(3):
+                    for _ in range(11):
+                        r.tasks.update(0.05, p, True)
+                    r.tasks.update(0.05, p, True, keys=("space",) if task == "T3" else ())
+                    if task == "T1":
+                        r.tasks.update(0, p, False)
+            r.update(0.05, False)
             assert r.stage == index and len(r.active) == min(3, index + 1)
             if index == 1:
                 assert dist(r.yob.node.get_pos().xy, (x, y)) >= 8
@@ -658,13 +806,16 @@ def verify(g):
             mode = g.clock.get_mode()
             g.clock.set_mode(ClockObject.M_non_real_time)
             g.clock.set_dt(1 / 120)
-            start = perf_counter()
             try:
+                for _ in range(12):
+                    g.taskMgr.step()
+                start = perf_counter()
                 for _ in range(300):
                     g.taskMgr.step()
             finally:
                 g.clock.set_mode(mode)
             fps = 300 / (perf_counter() - start)
+            assert fps >= 60, fps
             assert not r.finished
             print(
                 g.win.gsg.driver_renderer,
@@ -694,7 +845,7 @@ def verify(g):
         assert counts() == baseline, (baseline, counts())
         assert g.render.has_light(spot)
     print(
-        "PASS: all tasks resume, escalation, unlock, escape, Yob kill and 3 resets with stable node/light/collision counts"
+        "PASS: task escalation, unlock, escape, Yob kill and 3 resets with stable node/light/collision counts"
     )
 
 

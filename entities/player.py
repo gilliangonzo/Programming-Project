@@ -47,6 +47,7 @@ class Player:
         self.burst = self.safe_time = 0
         self.stamina = 1.0
         self.exhausted = False
+        self.carrying_gift = False
         self.motion = 0.0
         self.is_hidden = False
         self.step_radius = 0
@@ -99,6 +100,7 @@ class Player:
 
     def move(self, dt, strafe, forward, *, sprint, crouch, vault=False, turn=False, glance=False):
         x, y, feet = self.body.get_pos()
+        sprint_speed = self.SPRINT_SPEED * (0.88 if self.carrying_gift else 1)
         self.scrape = self.landed = False
         self.slide_cd = max(0, self.slide_cd - dt)
         self.vault_cd = max(0, self.vault_cd - dt)
@@ -127,7 +129,7 @@ class Player:
                 and not self.was_low
                 and sprint
                 and self.sprinting
-                and self.speed >= 0.9 * self.SPRINT_SPEED
+                and self.speed >= 0.9 * sprint_speed
                 and self.stamina >= 0.22
                 and self.slide_cd < 1e-8
             ):
@@ -203,7 +205,7 @@ class Player:
             speed = (
                 self.CROUCH_SPEED
                 if lowered
-                else self.SPRINT_SPEED
+                else sprint_speed
                 if self.sprinting
                 else self.WALK_SPEED
             )

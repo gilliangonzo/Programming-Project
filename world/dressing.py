@@ -1,10 +1,11 @@
-from math import cos, sin, tau
+from math import cos, exp, sin, tau
 from random import Random
 
 from panda3d.core import BitMask32
 
 from graphics.geometry import box_mesh as box
 from graphics.geometry import oval, rod, surface, turn
+from systems.navigation import clear_view
 
 gold = surface("Tarnished brass", (0.58, 0.29, 0.065), 0.32, metallic=0.72)
 cream = surface("Sugar", (0.74, 0.57, 0.35), 0.48)
@@ -29,6 +30,7 @@ class Dressing:
         self.tree = []
         self.fuses = []
         self.embers = []
+        self.portraits = []
 
     def trim(self, x, y, vertical, door):
         p = self.static.attach_new_node("molding")
@@ -204,8 +206,8 @@ class Dressing:
             box(p, "recess", (cx, cy - 0.150, 1.35), (0.65, 0.045, 0.88), coal)
             for i in range(6):
                 box(p, "vent", (cx, cy - 0.180, 1.01 + 0.033 * i), (0.46, 0.02, 0.011), gold)
-        for i in range(4):
-            x = (cx - 0.210) + 0.14 * i
+        for i in range(3):
+            x = (cx - 0.18) + 0.18 * i
             lever = box(self.live, "switch", (x, cy - 0.225, 1.38), (0.086, 0.124, 0.16), cream)
             self.fuses.append((lever, oval(self.live, (x, cy - 0.190, 1.61), (0.034,) * 3, stop)))
 
@@ -271,24 +273,64 @@ class Dressing:
             box(gift, "ribbon", (0, 0, 0), (0.044, 0.302, h + 0.01), gold)
             box(gift, "ribbon", (0, 0, 0), (0.33, 0.05, h + 0.01), gold)
         for x in ((cx - 1.450), (cx + 1.600), (cx + 2.870)):
-            frame = p.attach_new_node("portrait")
+            frame = self.live.attach_new_node("portrait")
+            frame.hide(BitMask32.bit(2))
             frame.set_pos(x, cy + 0.6, 1.87)
             frame.set_r(x * 17 % 16 - 8)
-            box(frame, "frame", (0, 0, 0), (0.93, 0.084, 1.34), gold)
-            box(frame, "canvas", (0, -0.05, 0), (0.829, 0.04, 1.225), self.wood)
-            oval(frame, (0, -0.076, 0.15), (0.184, 0.02, 0.274), coal)
-            oval(frame, (0, -0.077, -0.36), (0.367, 0.02, 0.26), coal)
-            for s in (-1, 1):
-                oval(frame, (s * 0.065, -0.1, 0.18), (0.01,) * 3, cream)
+            art = frame.attach_new_node("painting")
+            box(art, "frame", (0, 0, 0), (0.93, 0.084, 1.34), gold)
+            box(art, "canvas", (0, -0.05, 0), (0.829, 0.04, 1.225), self.wood)
+            oval(art, (0, -0.076, 0.15), (0.184, 0.02, 0.274), coal)
+            oval(art, (0, -0.077, -0.36), (0.367, 0.02, 0.26), coal)
+            eyes = []
+            for side in (-1, 1):
+                x = side * 0.065
+                oval(art, (x, -0.1, 0.18), (0.043, 0.009, 0.03), coal)
+                pupil = frame.attach_new_node("pupil")
+                pupil.set_pos(x, -0.11, 0.18)
+                oval(pupil, (0, 0, 0), (0.012, 0.006, 0.012), cream)
+                eyes.append((pupil, pupil.get_pos()))
+            art.flatten_strong()
+            self.portraits.append((frame, eyes))
 
-    def update(self, saved, count, t):
-        progress = (saved.get("T1", 0), saved.get("T2", 0), saved.get("T3", 0), count)
+    def reset_portraits(self):
+        for _, eyes in self.portraits:
+            for pupil, center in eyes:
+                pupil.set_pos(center)
+
+    def track_portraits(self, flashlight, on, dt):
+        root = self.floor.root
+        origin = flashlight.get_pos(root)
+        forward = flashlight.get_quat(root).get_forward()
+        ease = 1 - exp(-5 * dt)
+        for frame, eyes in self.portraits:
+            target = frame.get_pos(root)
+            delta = target - origin
+            distance = delta.length()
+            nearby = 0.01 < distance <= 14
+            lit = (
+                nearby and on and forward.dot(delta / distance) >= 0.72
+                and clear_view(self.floor.collision.bounds, origin, target)
+            )
+            local = frame.get_relative_point(root, origin)
+            scale = 1 / max(0.6, distance)
+            dx = max(-0.025, min(0.025, local.x * scale * 0.037)) if nearby else 0
+            dz = max(-0.015, min(0.015, local.z * scale * 0.029)) if nearby else 0
+            for pupil, center in eyes:
+                if lit:
+                    pupil.set_pos(center)
+                else:
+                    goal = center + (dx, 0, dz)
+                    pos = pupil.get_pos()
+                    pupil.set_pos(pos + (goal - pos) * ease)
+
+    def update(self, saved, count, t, switches=(False, False, False)):
+        progress = (saved.get("T1", 0), tuple(switches), saved.get("T3", 0), count)
         steady = len(self.tree) * progress[2] / 3
         if progress != self.previous:
             self.previous = progress
             self.valve.set_r(90 * progress[0])
-            for i, (lever, lamp) in enumerate(self.fuses):
-                on = progress[1] * 4 / 3 >= i + 1
+            for on, (lever, lamp) in zip(switches, self.fuses, strict=True):
                 lever.set_p(32 if on else -32)
                 lamp.set_material((go if on else stop)[0])
             for i, lamp in enumerate(self.tree):

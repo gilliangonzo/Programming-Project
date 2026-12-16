@@ -57,7 +57,7 @@ class Hand:
         self.phase = 0
         self.node.set_pos_hpr(0.132, 0.34, -0.114, 9, 4, 0)
 
-    def update(self, dt, player, strafe, sprint, lens):
+    def update(self, dt, player, strafe, sprint, lens, *, chased=False):
         self.phase += pi * player.distance / 0.78
         bob = player.motion * (0.16 if player.slide or player.vault else 1)
         self.velocity -= (self.offset * 125 + self.velocity * 19) * dt
@@ -79,5 +79,7 @@ class Hand:
         target = player.fov + (-4 if player.crouched else 8 if sprint and player.distance else 0)
         if player.slide:
             target = player.fov + 14
+        if chased:
+            target += 6
         target += 9 * max(0, (player.burst - 1) * 2.5)
         lens.set_fov(lens.get_hfov() + ease * (target - lens.get_hfov()))

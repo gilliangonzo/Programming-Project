@@ -53,6 +53,7 @@ class Enemy:
         self.shocked = False
         self.rage = 0
         self.visible = False
+        self.alert = 0
         self.next_scan = self.slot / 42
         if hasattr(self, "rig"):
             self.rig.eyes.show()
@@ -62,7 +63,7 @@ class Enemy:
     def shock(self):
         self.shocked = True
         self.stun = 4.5 if self.kind == "the_yob" else 9.0
-        self.rage = self.lure = self.spotted = 0
+        self.rage = self.lure = self.spotted = self.alert = 0
         self.state, self.search = "SEARCH", 3.5
         self.witnessed = False
 
@@ -93,6 +94,17 @@ class Enemy:
 
     def sight_range(self, flashlight_on, crouched):
         return self.sight
+
+    def react_to_sighting(self, dt, noticed, point, audio):
+        return False
+
+    def investigate_alert(self, point):
+        if not self.stun:
+            self.alert = 3.5
+            self.lure = 0
+            self.spotted = 0
+            self.replan = 0
+            self.state, self.target = "INVESTIGATE", point
 
     def sees(self, point, eye, flashlight_on=True, crouched=False):
         if crouched and not flashlight_on and self.floor.hiding.zone_at((*point, 0)) is not None:
@@ -138,6 +150,10 @@ class Enemy:
         self.battering += dt
         if self.battering >= self.breach_time - 1e-8:
             door.force(boss, audio)
+            if boss:
+                player.shake = max(
+                    player.shake, 0.23 * max(0, 1 - dist(player.body.get_pos().xy, door.center) / 8)
+                )
             self.obstruction, self.battering = None, 0
         return True
 
@@ -175,20 +191,37 @@ class Enemy:
         tracking = (visible or self.witnessed) and not protected
         self.spotted = self.spotted + dt if tracking else 0
         noticed = tracking and self.spotted >= self.reaction - 1e-8
-        lure = next((p for p, r in reversed(noises) if r == 14 and dist(pos, p) <= r), None)
-        self.lure = max(0, self.lure - dt)
-        heard = next(
-            (p for p, radius in reversed(noises) if dist(pos, p) <= radius * self.hearing), None
+        if self.react_to_sighting(dt, noticed and not self.lure, point, audio):
+            return False
+        lure = next(
+            (
+                event[0] for event in reversed(noises)
+                if event[1] == 14 and getattr(event, "kind", None) != "task"
+                and dist(pos, event[0]) <= event[1]
+            ),
+            None,
         )
-        if lure:
+        self.lure = max(0, self.lure - dt)
+        self.alert = max(0, self.alert - dt)
+        responding = self.alert and self.state == "INVESTIGATE"
+        if lure and not responding:
             self.lure = 2.4
             self.state, self.target = "INVESTIGATE", lure
-        if self.lure:
+        heard = heard_kind = None
+        for event in reversed(noises):
+            p, radius = event
+            kind = getattr(event, "kind", None)
+            if kind == "alarm" or kind == "gift" and self.kind != "the_yob":
+                continue
+            if dist(pos, p) <= radius * (1 if kind in ("gift", "task") else self.hearing):
+                heard, heard_kind = p, kind
+                break
+        if responding or self.lure:
             tracking = noticed = False
             self.spotted = 0
         elif noticed:
             self.state, self.target = "CHASE", point
-        elif heard and (not protected or heard != point):
+        elif heard and (heard_kind == "gift" or not protected or heard != point):
             self.state, self.target = "INVESTIGATE", heard
         elif self.state == "CHASE":
             self.state, self.search = "SEARCH", 3.5
@@ -202,7 +235,7 @@ class Enemy:
                 self.index = min(choices, key=lambda i: dist(pos, self.route[i]))
         if (
             self.state in ("SEARCH", "INVESTIGATE")
-            and not self.lure
+            and not (self.lure or responding)
             and self.near_task(self.target)
         ):
             self.target = min(
@@ -243,6 +276,8 @@ class Enemy:
             self.step -= dist(pos, (x, y))
             if self.step <= 0:
                 audio.play(self.sound, self.node)
+                if self.kind == "the_yob" and dist(pos, point) <= 7:
+                    audio.play("yob_jingle", self.node)
                 self.step = self.stride
         elif self.state == "INVESTIGATE":
             self.state, self.search = "SEARCH", 3.5
