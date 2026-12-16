@@ -40,6 +40,11 @@ class Tasks:
         self.active = None
         self.phase = 0
 
+    def steps(self, station):
+        if station == "T2":
+            return sum(a == b for a, b in zip(self.switches, self.TARGET_SWITCHES))
+        return self.saved.get(station, 0)
+
     @property
     def needle(self):
         return 1 - abs(self.phase % 2 - 1)

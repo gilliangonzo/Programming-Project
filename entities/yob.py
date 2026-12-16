@@ -5,6 +5,7 @@ import gltf
 from panda3d.core import NodePath, Vec3
 
 from entities.rig import Rig
+from entities.yob_visual import YobVisual
 from systems.navigation import Routes, clear_view
 
 
@@ -25,7 +26,7 @@ class Enemy:
         model = models / (self.kind + ".glb")
         if model.is_file():
             try:
-                NodePath(gltf.load_model(str(model))).reparent_to(self.node)
+                self.load_model(model)
             except (OSError, ValueError, RuntimeError, KeyError, IndexError) as error:
                 logging.getLogger(__name__).warning("Enemy model %s unavailable: %s", model, error)
         if not self.node.get_num_children():
@@ -35,6 +36,9 @@ class Enemy:
         ]
         self.slot = 0
         self.reset()
+
+    def load_model(self, path):
+        NodePath(gltf.load_model(str(path))).reparent_to(self.node)
 
     def reset(self):
         self.node.set_pos(*self.route[0], 0)
@@ -301,6 +305,44 @@ class Yob(Enemy):
     kind = "the_yob"
     hearing, sight, walk, stride = 1, 8, 1.15, 0.85
     sound = "yob_step"
+    visual = None
+
+    def load_model(self, path):
+        self.visual = YobVisual(path, self.node)
+
+    def reset(self):
+        super().reset()
+        self.attack_remaining = 0
+        if self.visual:
+            self.visual.reset()
+
+    def update(self, dt, player, zone, noises, audio):
+        if not self.visual:
+            return super().update(dt, player, zone, noises, audio)
+        before = self.node.get_pos()
+        stunned = self.stun > 0
+        hit = super().update(dt, player, zone, noises, audio)
+        speed = (self.node.get_pos() - before).length() / dt if dt else 0
+        if hit and not self.attack_remaining:
+            self.attack_remaining = self.visual.attack_duration
+        if stunned:
+            self.attack_remaining = 0
+            self.visual.update(dt, "stun", self.phase, self.clock, 0, 1)
+        elif self.attack_remaining:
+            self.animate_attack(dt)
+        else:
+            state = ("chase" if self.state == "CHASE" else "walk") if speed > 0.05 else "idle"
+            normal_speed = (
+                self.chase_speed() if state == "chase" and self.visual.clips["chase"] else Yob.walk
+            )
+            self.visual.update(dt, state, self.phase, self.clock, speed, normal_speed)
+        return hit
+
+    def animate_attack(self, dt):
+        if self.attack_remaining and self.visual:
+            elapsed = self.visual.attack_duration - self.attack_remaining
+            self.visual.update(dt, "attack", self.phase, elapsed, 0, 1)
+            self.attack_remaining = max(0, self.attack_remaining - dt)
 
     def chase_speed(self):
         return 2.45

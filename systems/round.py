@@ -6,6 +6,7 @@ from entities.gingerbread import Gingerbread
 from entities.yob import Yob
 from systems.audio import Audio
 from systems.gift import CursedGift
+from systems.jumpscare import Jumpscare
 from systems.ornaments import Ornaments
 from systems.sabotage import Sabotage
 from systems.stealth import Noise
@@ -47,6 +48,7 @@ class Round:
         self.light = game.lighting.flashlight.node()
         # Panda returns a live color reference. Snapshot it before applying flicker.
         self.color = Vec4(self.light.get_color())
+        self.scare = Jumpscare(game)
         self.finished = True
 
     def spawn_point(self, enemy, points, pos):
@@ -209,6 +211,7 @@ class Round:
             self.advance(self.stage + 1)
         game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches)
         self.ui.update(self.tasks, self.sabotage.progress, self.gift.carried)
+        game.hud.objectives.update()
         if won:
             self.finish(None)
             return
@@ -273,17 +276,20 @@ class Round:
         game.floor.decor.track_portraits(game.lighting.flashlight, game.lighting.flashlight_on, dt)
 
     def finish(self, enemy):
+        self.finished = True
+        if enemy is not None:
+            self.scare.start(enemy)
+        else:
+            self.result(True)
+
+    def result(self, won):
         game = self.game
         self.audio.stop()
-        if enemy:
-            game.camera.look_at(game.render, enemy.node.get_pos() + (0, 0, enemy.height * 0.86))
-            self.audio.play("jumpscare", game.player.body)
-            self.flash = 1
-        self.finished = True
-        self.gift_recovered = enemy is None and self.gift.recovered(game.player)
-        game.menus.summary(self, enemy is None)
-        game.transition("GAME_OVER" if enemy else "VICTORY")
-        self.fade(0)
+        self.gift_recovered = won and self.gift.recovered(game.player)
+        game.menus.summary(self, won)
+        game.transition("VICTORY" if won else "GAME_OVER")
+        if not won:
+            game.menus.veil.set_color(0, 0, 0, 1)
 
     def grade(self):
         tiers = ("C", "B", "A", "S", "S+")
@@ -295,13 +301,8 @@ class Round:
             tier = 1 if self.hits <= 2 else 0
         return tiers[tier + self.gift_recovered]
 
-    def fade(self, dt):
-        self.flash = max(0, self.flash - dt * 5)
-        self.game.menus.veil.set_color(
-            0.01 + 0.52 * self.flash, 0.01 + 0.08 * self.flash, 0.02, 0.84 - 0.36 * self.flash
-        )
-
     def reset(self):
+        self.scare.stop()
         self.inventory = None
         self.hits = self.thrown = 0
         self.sabotage.reset()
@@ -312,7 +313,7 @@ class Round:
         self.gift_recovered = False
         self.noise.events.clear()
         self.finished = False
-        self.elapsed = self.flash = 0
+        self.elapsed = 0
         self.step = 0.78
         game.player.reset()
         game.player.hand.reset()
@@ -345,3 +346,4 @@ class Round:
             enemy.node.show() if enemy in self.active else enemy.node.hide()
         self.ui.update(self.tasks, self.sabotage.progress)
         game.hud.update(1, False)
+        game.hud.objectives.reset()

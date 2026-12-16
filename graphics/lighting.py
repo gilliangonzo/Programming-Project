@@ -203,8 +203,8 @@ class Lighting:
         self.cone.set_p(-90)
         self.decor = base.floor.decor
         lamps = base.floor.spec["lights"]
-        self.down = beam(self.scene, (*lamps["pendant"], 2.46), 2.45, 1.22, 0.012)
-        self.pantry = beam(self.scene, (*lamps["pantry"], 2.46), 2.45, 1.12, 0.005)
+        self.down = beam(base.floor.root, (*lamps["pendant"], 2.46), 2.45, 1.22, 0.012)
+        self.pantry = beam(base.floor.root, (*lamps["pantry"], 2.46), 2.45, 1.12, 0.005)
         self.stage = 0
         player.flashlight_on = True
         self.scene.set_light(self.flashlight)

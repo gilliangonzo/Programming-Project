@@ -162,9 +162,11 @@ class Audio:
             if name == "footstep_wood":
                 self.steps = clips
         self.sounds = {}
+        self.volumes = {}
         self.pan = True
+        self.sfx = 1.0
 
-    def mix(self, name, source, sound):
+    def mix(self, name, source, sound, volume=1):
         gain = 1.0 if name in self.downloads else GAIN.get(name, 0.93)
         if source is not None:
             offset = source.get_pos(self.base.camera)
@@ -175,9 +177,9 @@ class Audio:
                     sound.set_balance(max(-1, min(1, offset.x / max(1, d))))
                 except DRIVER_ERRORS:
                     self.pan = False
-        sound.set_volume(gain)
+        sound.set_volume(gain * volume * (1 if name == "ambience_drone" else self.sfx))
 
-    def play(self, name, source=None, loop=False):
+    def play(self, name, source=None, loop=False, *, volume=1):
         if name not in self.paths or not self.base.sfxManagerList:
             return
         path = self.paths[name]
@@ -196,21 +198,37 @@ class Audio:
                 else:
                     self.sounds[key] = self.base.loader.load_sfx(filename)
             sound = self.sounds[key]
+            self.volumes[key] = volume
             sound.set_loop(loop)
             if name in STEP_PITCH:
                 sound.set_play_rate(uniform(*STEP_PITCH[name]))
-            self.mix(name, source, sound)
+            self.mix(name, source, sound, volume)
             sound.play()
         except DRIVER_ERRORS as error:
             logging.getLogger(__name__).warning("Skipping %s: %s", name, error)
             self.paths.pop(name, None)
             self.sounds.pop(key, None)
+            self.volumes.pop(key, None)
 
-    def update(self):
-        for (name, source, _), sound in self.sounds.items():
+    def set_sfx_volume(self, value):
+        self.sfx = value
+        self.update(refresh_all=True)
+
+    def update(self, *, refresh_all=False):
+        for key, sound in self.sounds.items():
+            name, source, _ = key
             try:
-                if source is not None and sound.status() == AudioSound.PLAYING:
-                    self.mix(name, source, sound)
+                if (refresh_all or source is not None) and sound.status() == AudioSound.PLAYING:
+                    self.mix(name, source, sound, self.volumes[key])
+            except DRIVER_ERRORS:
+                logging.getLogger(__name__).debug("Audio driver unavailable", exc_info=True)
+
+    def duck_loops(self, fraction):
+        for key, sound in self.sounds.items():
+            name, source, _ = key
+            try:
+                if sound.get_loop():
+                    self.mix(name, source, sound, self.volumes[key] * fraction)
             except DRIVER_ERRORS:
                 logging.getLogger(__name__).debug("Audio driver unavailable", exc_info=True)
 

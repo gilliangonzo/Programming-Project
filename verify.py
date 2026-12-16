@@ -240,7 +240,10 @@ def check_sabotage(g, counts):
     wire.held = 1
     rig()
     g.main_menu()
-    assert counts() == before and not wire.armed and wire.count == wire.held == 0
+    assert not wire.armed and wire.count == wire.held == 0
+    assert g.floor.root.is_hidden()
+    g.play()
+    assert counts() == before
     assert all(not k.is_hidden() for k in wire.kits)
     print("PASS: 3 kits, carry cap, setup, crouch, snap, both stun durations, rage, pool reset")
 
@@ -392,6 +395,8 @@ def check_traversal(g, counts):
         assert f.doors[1].closed
         if menu:
             g.main_menu()
+            assert f.root.is_hidden()
+            g.play()
         else:
             r.finish(r.yob)
             g.messenger.send("r")
@@ -512,10 +517,17 @@ def check_horror(g):
 
     p.body.set_pos(*anchors["T2"])
     update(True)
+    checklist = g.hud.objectives
+    assert checklist.expanded and "0/3" in checklist.title.node().get_text()
+    g.messenger.send("tab")
+    assert checklist.list.is_hidden() and not checklist.title.is_hidden()
+    g.messenger.send("tab")
+    assert not checklist.list.is_hidden()
     assert tasks.active == "T2" and not r.ui.switches.is_hidden()
     g.messenger.send("1")
     update(False)
     assert tasks.switches[0] and "TARGET" in r.ui.switch_labels[0].node().get_text()
+    assert "(1/3)" in checklist.rows["T2"][1].node().get_text()
     g.messenger.send("escape")
     assert tasks.active is None and g.state == "PLAYING"
     update(True)
@@ -523,6 +535,7 @@ def check_horror(g):
         g.messenger.send(key)
         update(False)
     assert "T2" in tasks.done and r.stage == 1
+    assert "1/3" in checklist.title.node().get_text() and not checklist.rows["T2"][2].is_hidden()
 
     p.body.set_pos(*anchors["T1"])
     tasks.update(0.03, p, True)
@@ -561,6 +574,8 @@ def check_horror(g):
     update(False)
     update(True)
     assert gift.carried and p.carrying_gift and not r.ui.gift.is_hidden()
+    assert "carried" in checklist.rows["gift"][1].node().get_text()
+    assert "3/3" in checklist.title.node().get_text() and not checklist.rows["exit"][0].is_hidden()
     for carried in (True, False):
         p.body.set_pos_hpr(12, 4, 0, 0, 0, 0)
         p.move(0.05, 0, 1, sprint=True, crouch=False)
@@ -569,12 +584,19 @@ def check_horror(g):
             g.messenger.send("shift-g")
             assert not gift.carried and not p.carrying_gift and not gift.root.is_hidden()
     assert gift.recovered(p)
+    update(False)
+    assert not checklist.rows["gift"][2].is_hidden()
+    assert "Recovered" in checklist.rows["gift"][1].node().get_text()
+    g.messenger.send("tab")
     p.body.set_pos(8.45, 2, 0)
     update(False)
     assert g.state == "VICTORY" and r.gift_recovered and r.grade() == "S+"
     assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT RECOVERED"
     g.messenger.send("r")
     g.advance_intro(3)
+    assert checklist.expanded and "0/3" in checklist.title.node().get_text()
+    assert checklist.rows["exit"][0].is_hidden() and checklist.rows["gift"][2].is_hidden()
+    print("PASS: Tab checklist, switch count, escape, gift carriage, delivery and retry")
 
     # A floor pulse pulls the boss from just inside the advertised radius.
     gift.update(4.49, p)
@@ -632,8 +654,64 @@ def check_horror(g):
     print("PASS: gift pickup/drop, 12% sprint penalty, 16m lure, S+ extraction, portrait tracking and R reset")
 
 
+def check_scare(g, enemy):
+    r = g.round
+    player = g.player
+    assert g.state == "JUMPSCARE" and r.scare.enemy is enemy
+    assert g.hud.live.is_hidden() and not player.hand.node.is_empty() and player.hand.node.is_hidden()
+    assert r.tasks.active is None and not r.scare.stage.get_parent().is_empty()
+    position = player.body.get_pos()
+    assert abs(g.camLens.get_hfov() - r.scare.start_fov - 10) < 0.6
+    for frame in range(1, 106):
+        r.scare.update(1 / 60)
+        assert player.body.get_pos() == position
+        if frame < 105:
+            assert g.state == "JUMPSCARE" and not g.camera.get_pos().is_nan()
+        if frame == 30:
+            if enemy is r.yob:
+                assert enemy.visual.current == "attack" and r.scare.controls
+            else:
+                assert enemy.node.get_z() > 0.6
+        if frame == 102:
+            assert g.menus.veil.get_color().w > 0.85
+        if frame in (8, 30, 78, 102):
+            g.graphics_engine.render_frame()
+    assert g.state == "GAME_OVER" and r.scare.enemy is None
+    assert r.scare.stage.get_parent().is_empty() and not r.scare.controls
+    assert enemy.node.get_parent() == g.floor.root and g.camera.get_transform().is_identity()
+    assert abs(g.camLens.get_hfov() - player.fov) < 0.001
+    print(f"PASS: {enemy.kind} 1.75s scare, fade, camera and lighting cleanup")
+
+
 def verify(g):
     r, p, f = g.round, g.player, g.floor
+    yob = r.yob
+    visual = yob.visual
+    assert visual and visual.actor and not hasattr(yob, "rig")
+    assert visual.model.find_all_matches("**/+GeomNode").get_num_paths() == 5
+    assert set(visual.clips.values()) == {"idle", "walk", "chase", "stun", "attack"}
+    low, high = visual.raw_bounds
+    assert abs((high.z - low.z) * visual.alignment.get_sz() - 1.95) < 1e-5
+    assert abs(low.z + visual.model.get_z()) < 1e-5
+    lenses = visual.model.find("**/Yob_Lenses/+GeomNode")
+    eyes = visual.model.find("**/Yob_Eyes/+GeomNode")
+    assert not lenses.is_empty() and not lenses.get_depth_write()
+    assert lenses.get_tight_bounds(visual.model)[1].y > eyes.get_tight_bounds(visual.model)[1].y
+    assert visual.alignment.get_h() == 0
+    print(f"Yob model: {visual.path.resolve()}")
+    print(f"Raw bounds: {tuple(low)} to {tuple(high)}; yaw: {visual.alignment.get_h():g} degrees")
+    print(f"Animation clips: {', '.join(visual.animations)}")
+    for state in ("walk", "chase", "stun", "attack", "idle"):
+        visual.update(0.05, state, 1, 0.2, 1.5, 1.25)
+        assert visual.current == state and 0 < visual.weights[state] < 1
+        if state in ("walk", "chase"):
+            assert abs(visual.actor.get_play_rate(state) - 1.2) < 1e-6
+    chase = visual.clips["chase"]
+    visual.clips["chase"] = None
+    visual.update(0.05, "chase", 1, 0.2, 1.5, 1.25)
+    assert visual.current == "walk" and visual.motion.get_p() < 0
+    visual.clips["chase"] = chase
+    visual.reset()
     for _ in range(4):
         g.taskMgr.step()
     spot = g.lighting.flashlight
@@ -653,7 +731,27 @@ def verify(g):
     if hasattr(r.active[0], "rig"):
         assert r.active[0].rig.limbs[0].get_z() > 0.5
     assert g.state == "MENU"
+    assert not g.winter.root.is_hidden() and f.root.is_hidden()
+    assert all(font for font in g.menus.fonts)
+    assert all(module in f.models for module in ("floor", "wall", "doorway", "table"))
+    g.menus.buttons[1]["command"]()
+    assert not g.menus.pages["HELP"].is_hidden()
+    g.messenger.send("escape")
+    assert g.menus.pages["HELP"].is_hidden() and not g.menus.pages["MENU"].is_hidden()
+    g.menus.enter(g.menus.buttons[0], None)
+    g.menus.update(0.1)
+    assert g.menus.hover[g.menus.buttons[0]][1] > 0.5
+    g.menus.leave(g.menus.buttons[0], None)
     g.settings_page()
+    assert not g.menus.pages["SETTINGS"].is_hidden()
+    g.menus.toggle("fullscreen")
+    assert load(g.settings_path)["fullscreen"]
+    g.menus.toggle("fullscreen")
+    for key, value in (("sfx", 0.63), ("brightness", 1.12)):
+        g.menus.sliders[key]["value"] = value
+        g.menus.slide(key)
+        assert load(g.settings_path)[key] == value
+    assert abs(r.audio.sfx - 0.63) < 1e-5 and abs(g.lighting.pipeline.exposure - 0.8064) < 1e-5
     for q, (size, samples, far, limit) in PRESETS.items():
         g.menus.quality(q)
         g.taskMgr.step()
@@ -677,8 +775,13 @@ def verify(g):
     assert load(g.settings_path) == g.settings and g.settings["fps"] and p.fov == 84
     g.menus.toggle()
     g.change("fov", 78)
-    g.close_settings()
-    g.play()
+    g.apply_settings()
+    assert g.menus.pages["SETTINGS"].is_hidden()
+    g.menus.buttons[0]["command"]()
+    assert g.winter.root.is_hidden() and not f.root.is_hidden()
+    assert g.render.find("**/winter-title").is_empty()
+    assert g.winter.snow.is_hidden() and all(flame.is_hidden() for flame in g.winter.flames)
+    print("PASS: title, help, settings persistence, menu scene hidden on Play")
     g.advance_intro(2.9)
     assert g.state == "INTRO"
     g.advance_intro(0.1)
@@ -738,6 +841,13 @@ def verify(g):
     assert not clear_view(f.collision.bounds, (4, 14.75, 0.75), (4, 14.75, 1.65))
     print("PASS: one shadow caster, F, wall/door & table LOS")
     check_horror(g)
+    r.finish(r.enemies[1])
+    check_scare(g, r.enemies[1])
+    g.main_menu()
+    assert not g.winter.root.is_hidden() and r.scare.stage.get_parent().is_empty()
+    g.play()
+    g.advance_intro(3)
+    assert counts() == baseline
     assert len(r.active) == 1 and r.yob.node.is_hidden()
     cookie = r.active[0]
     assert [
@@ -807,7 +917,7 @@ def verify(g):
             g.clock.set_mode(ClockObject.M_non_real_time)
             g.clock.set_dt(1 / 120)
             try:
-                for _ in range(12):
+                for _ in range(24):
                     g.taskMgr.step()
                 start = perf_counter()
                 for _ in range(300):
@@ -828,6 +938,7 @@ def verify(g):
             r.yob.node.set_pos(26, 9.5, 0)
             r.update(0.01, False)
             assert r.finished
+            check_scare(g, r.yob)
         else:
             p.body.set_pos(8.45, 2, 0)
             r.update(0.01, False)

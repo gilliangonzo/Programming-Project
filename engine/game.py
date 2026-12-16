@@ -1,5 +1,4 @@
 from functools import partial
-from math import sin
 from pathlib import Path
 
 from direct.showbase.ShowBase import ShowBase
@@ -17,9 +16,11 @@ from engine.settings import PRESETS, load, save
 from entities.hand import Hand
 from entities.player import Player
 from graphics.lighting import Lighting
+from graphics.christmas import ChristmasRoom
 from systems.round import Round
 from ui.hud import Hud
 from ui.menus import Menus
+from ui.objectives import Objectives
 from world.level import Floor
 
 
@@ -61,6 +62,10 @@ class Game(ShowBase):
         self.movement_keys = tuple(KeyboardButton.ascii_key(key) for key in "adws")
         self.round = Round(self, project_root / "assets")
         self.menus = Menus(self)
+        self.hud.objectives = Objectives(self)
+        self.winter = ChristmasRoom(self)
+        self.windowed_size = (self.win.get_x_size(), self.win.get_y_size())
+        self.accept("tab", self.toggle_objectives)
         for key in self.settings:
             self.apply(key)
         self.main_menu()
@@ -84,7 +89,22 @@ class Game(ShowBase):
             self.player.LOOK_SENSITIVITY = Player.LOOK_SENSITIVITY * value
         if key == "fov":
             self.player.fov = value
-            self.camLens.set_fov(value)
+            if self.state != "MENU":
+                self.camLens.set_fov(value)
+        if key == "brightness":
+            self.lighting.pipeline.exposure = 0.72 * value
+        if key == "sfx":
+            self.round.audio.set_sfx_volume(value)
+        if key == "fullscreen" and self.interactive:
+            if self.win.get_properties().get_fullscreen() != value:
+                props = WindowProperties()
+                props.set_fullscreen(value)
+                if value:
+                    self.windowed_size = (self.win.get_x_size(), self.win.get_y_size())
+                    props.set_size(self.pipe.get_display_width(), self.pipe.get_display_height())
+                else:
+                    props.set_size(*self.windowed_size)
+                self.win.request_properties(props)
         if key == "volume":
             for manager in self.sfxManagerList:
                 manager.set_volume(value)
@@ -106,22 +126,27 @@ class Game(ShowBase):
         self.in_settings = False
         self.menus.show("RESULT" if state in ("VICTORY", "GAME_OVER") else state)
         self.hud.live.show() if state == "PLAYING" else self.hud.live.hide()
-        self.player.hand.node.hide() if state == "MENU" else self.player.hand.node.show()
+        if state in ("MENU", "JUMPSCARE", "GAME_OVER", "VICTORY"):
+            self.player.hand.node.hide()
+        else:
+            self.player.hand.node.show()
         if self.interactive:
             props = WindowProperties()
-            props.set_cursor_hidden(state in ("PLAYING", "INTRO"))
+            props.set_cursor_hidden(state in ("PLAYING", "INTRO", "JUMPSCARE"))
             self.win.request_properties(props)
         self.reset_pointer = True
 
     def main_menu(self):
         self.round.reset()
         self.transition("MENU")
-        self.camera.set_pos_hpr(0, 1.8, -0.23, 14, 0, 0)
+        self.menu_time = 0
         self.lighting.toggle_flashlight()
+        self.winter.show()
         for enemy in self.round.active:
             enemy.node.hide()
 
     def play(self):
+        self.winter.hide()
         self.task_keys.clear()
         self.round.reset()
         self.intro = 0
@@ -131,6 +156,18 @@ class Game(ShowBase):
     def replay(self):
         if self.round.finished or self.state == "PLAYING":
             self.play()
+
+    def toggle_objectives(self):
+        if self.state == "PLAYING":
+            self.hud.objectives.toggle()
+
+    def help_page(self):
+        self.in_settings = True
+        self.menus.show("HELP")
+
+    def apply_settings(self):
+        save(self.settings_path, self.settings)
+        self.close_settings()
 
     def settings_page(self):
         self.in_settings = True
@@ -211,24 +248,18 @@ class Game(ShowBase):
             self.transition("PLAYING")
 
     def update(self, task):
+        if self.state in ("MENU", "PAUSED", "GAME_OVER", "VICTORY"):
+            self.menus.update(self.clock.get_dt())
+        if self.state == "JUMPSCARE":
+            self.round.scare.update(self.clock.get_dt())
+            return task.cont
         if self.round.finished:
-            self.round.fade(self.clock.get_dt())
             return task.cont
         if self.state == "PAUSED":
             return task.cont
         if self.state == "MENU":
             self.menu_time += self.clock.get_dt()
-            t = self.menu_time
-            self.camera.set_pos_hpr(
-                0.08 * sin(t * 0.24),
-                1.8 + 0.16 * sin(0.18 * t),
-                -0.23,
-                14 + 3 * sin(0.26 * t),
-                1.4 * sin(0.32 * t),
-                0,
-            )
-            self.lighting.update(self.clock.get_dt(), 0)
-            self.floor.decor.update({}, 0, t)
+            self.winter.update(self.menu_time)
             return task.cont
         if self.state == "INTRO":
             self.advance_intro(self.clock.get_dt())

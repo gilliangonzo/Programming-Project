@@ -1,12 +1,18 @@
 from functools import partial
+from math import exp
 from pathlib import Path
 
+import numpy as np
+from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectGui import DirectButton, DirectSlider
-from panda3d.core import Filename, TextNode, TransparencyAttrib
+from panda3d.core import Filename, TextNode, Texture, TransparencyAttrib
 
 from engine.settings import PRESETS, RANGES
+from graphics.textures import texture_from_pixels
 from ui.hud import card
 
+GOLD = (0.88, 0.70, 0.43, 1)
+CRIMSON = (0.56, 0.096, 0.132, 1)
 BONE = (0.91, 0.87, 0.78, 1)
 GRAY = (0.69, 0.66, 0.61, 1)
 RED = (0.83, 0.25, 0.24, 1)
@@ -21,7 +27,7 @@ class Menus:
         self.sliders = {}
         self.values = {}
         self.fonts = []
-        for name in ("calibrib.ttf", "georgia.ttf"):
+        for name in ("calibrib.ttf", "georgia.ttf", "georgiab.ttf"):
             path = Path("C:/Windows/Fonts") / name
             font = (
                 g.loader.load_font(Filename.from_os_specific(str(path)).get_fullpath())
@@ -29,7 +35,9 @@ class Menus:
                 else TextNode.get_default_font()
             )
             if hasattr(font, "set_pixels_per_unit"):
-                font.set_pixels_per_unit(80)
+                font.set_pixels_per_unit(128)
+                font.set_minfilter(Texture.FT_linear_mipmap_linear)
+                font.set_magfilter(Texture.FT_linear)
             self.fonts.append(font)
         self.root = g.aspect2d.attach_new_node("menus")
         self.root.set_bin("fixed", 41)
@@ -39,16 +47,47 @@ class Menus:
         self.veil.set_bin("fixed", 40)
         self.veil.set_depth_write(False)
         self.veil.set_depth_test(False)
+        self.scrim = card(g.render2d, "title-shadow", (-1, 1, -1, 1), (1, 1, 1, 1))
+        self.scrim.set_bin("fixed", 39)
+        self.scrim.set_depth_test(False)
+        self.scrim.set_depth_write(False)
+        y, x = np.mgrid[0:1:128j, 0:1:256j]
+        rgba = np.empty((*x.shape, 4), dtype=np.uint8)
+        rgba[:, :, :3] = (7, 6, 10)
+        rgba[:, :, 3] = 255 * np.clip(1.1 - 1.75 * x + 0.53 * (2*y - 1)**4, 0, 0.98)
+        self.scrim.set_texture(texture_from_pixels("midnight gradient", rgba))
+        self.hover = {}
+        self.focus = None
         main = self.page("MENU")
-        self.text(main, "D E C E M B E R    /    2 4", -1.29, 0.61, 0.049, RED)
-        self.text(main, "Gingerbread", -1.31, 0.345, 0.187, BONE, 1)
-        self.text(main, "House", -1.31, 0.136, 0.187, BONE, 1)
-        self.rule(main, -1.29, 0.026, 1.12)
-        for i, (label, fn) in enumerate(
-            (("PLAY", g.play), ("SETTINGS", g.settings_page), ("QUIT", g.userExit))
-        ):
-            self.button(main, label, -1.29, -0.146 - i * 0.154, fn)
-        self.text(main, "01    /    GRAND ENTRY FOYER", -1.29, -0.83, 0.04, GRAY)
+        self.text(main, "GINGERBREAD", -1.48, 0.494, 0.152, BONE, 2)
+        self.text(main, "HOUSE", -1.49, 0.244, 0.265, BONE, 2)
+        card(main, "crimson-line", (-1.47, -0.24, 0.168, 0.175), CRIMSON)
+        self.text(main, "A  DARK  CHRISTMAS  NIGHTMARE", -1.465, 0.084, 0.052, GOLD)
+        for i, (label, fn) in enumerate((
+            ("PLAY", g.play), ("HOW TO PLAY", g.help_page),
+            ("SETTINGS", g.settings_page), ("QUIT", g.userExit)
+        )):
+            self.button(main, label, -1.455, -0.139 - i * 0.158, fn, 0.077)
+        help_page = self.panel("HELP", "How to play")
+        for i, line in enumerate((
+            "Restore the breaker, vent the oven and splice",
+            "the tree lights. Escape through the front door.",
+            "Crouch under tables with your flashlight off.",
+            "Hold E at a doorway to rig a fairy-light snare.",
+            "Bring the pantry gift to the foyer for a bonus.",
+        )):
+            self.text(help_page, line, 0.144, 0.478 - i * 0.068, 0.046)
+        self.rule(help_page, 0.14, 0.126, 1.27)
+        for i, (key, action) in enumerate((
+            ("WASD", "Move"), ("Shift", "Sprint"), ("Ctrl", "Crouch / slide"),
+            ("Space", "Vault / splice"), ("F", "Flashlight"), ("E", "Interact"),
+            ("Q", "Throw ornament"), ("G", "Drop gift"), ("Tab", "Objectives"),
+            ("1 2 3", "Breaker switches"), ("Esc", "Cancel / pause"), ("R", "Retry"),
+        )):
+            x, z = 0.14 + (i // 6) * 0.65, 0.03 - (i % 6) * 0.105
+            self.text(help_page, key, x, z, 0.043, GOLD)
+            self.text(help_page, action, x + 0.174, z, 0.042)
+        self.button(help_page, "BACK", 0.16, -0.704, g.close_settings, 0.054)
         pause = self.page("PAUSED")
         self.header(pause, "Paused")
         for i, (name, fn) in enumerate(
@@ -86,41 +125,51 @@ class Menus:
         self.rule(result, -1.16, -0.29, 2.26)
         self.button(result, "PLAY AGAIN", -1.16, -0.53, g.play)
         self.button(result, "MAIN MENU", 0.37, -0.53, g.main_menu)
-        settings = self.page("SETTINGS")
-        self.header(settings, "Settings")
-        for i, (key, label) in enumerate(
-            zip(RANGES, ("MOUSE SENSITIVITY", "MASTER VOLUME", "FIELD OF VIEW"))
-        ):
-            y = 0.25 - i * 0.133
-            self.text(settings, label, -1.16, y, 0.049)
-            self.values[key] = self.text(settings, "", 1.05, y, 0.05, GRAY, 0, TextNode.A_right)
+        settings = self.panel("SETTINGS", "Settings")
+        for i, (key, label) in enumerate((
+            ("volume", "Master volume"), ("sfx", "Sound effects"),
+            ("sensitivity", "Mouse sensitivity"), ("fov", "Field of view"),
+            ("brightness", "Brightness"),
+        )):
+            z = 0.458 - i * 0.127
+            self.text(settings, label, 0.14, z, 0.048)
+            self.values[key] = self.text(settings, "", 1.42, z, 0.043, GOLD, 0, TextNode.A_right)
             slider = DirectSlider(
-                parent=settings,
-                range=RANGES[key],
-                value=g.settings[key],
-                pos=(0.25, 0, y + 0.015),
-                scale=0.49,
-                frameSize=(-1, 1, -0.01, 0.01),
-                frameColor=GRAY,
-                relief=1,
-                thumb_relief=1,
-                thumb_frameSize=(-0.018, 0.018, -0.045, 0.045),
-                thumb_frameColor=BONE,
-                command=partial(self.slide, key),
+                parent=settings, range=RANGES[key], value=g.settings[key],
+                pos=(0.944, 0, z + 0.018), scale=0.293,
+                frameSize=(-1, 1, -0.014, 0.014), frameColor=(0.33, 0.22, 0.15, 1),
+                relief=DGG.FLAT, thumb_relief=DGG.FLAT,
+                thumb_frameSize=(-0.038, 0.038, -0.088, 0.088),
+                thumb_frameColor=GOLD, command=partial(self.slide, key),
             )
             self.sliders[key] = slider
             self.readout(key)
-        self.text(settings, "GRAPHICS", -1.16, -0.16, 0.049)
+        self.text(settings, "Graphics", 0.14, -0.198, 0.048)
         self.options = {}
-        for i, q in enumerate(PRESETS):
-            self.options[q] = self.button(
-                settings, q, -0.25 + i * 0.45, -0.16, partial(self.quality, q), 0.049
+        for quality, x in zip(PRESETS, (0.66, 0.88, 1.21)):
+            self.options[quality] = self.button(
+                settings, quality, x, -0.198, partial(self.quality, quality), 0.044
             )
-        self.text(settings, "FPS COUNTER", -1.16, -0.3, 0.049)
-        self.fps = self.button(settings, "OFF", -0.25, -0.3, self.toggle, 0.049)
+        self.text(settings, "Fullscreen", 0.14, -0.336, 0.048)
+        self.fullscreen = self.button(settings, "OFF", 1.27, -0.336, partial(self.toggle, "fullscreen"), 0.048)
+        self.text(settings, "FPS counter", 0.14, -0.466, 0.048)
+        self.fps = self.button(settings, "OFF", 1.27, -0.466, self.toggle, 0.048)
         self.sync()
-        self.button(settings, "BACK", -1.16, -0.53, g.close_settings)
-        self.controls(settings)
+        self.rule(settings, 0.14, -0.563, 1.27)
+        self.button(settings, "APPLY", 0.16, -0.704, g.apply_settings, 0.054)
+        self.button(settings, "BACK", 1.25, -0.704, g.close_settings, 0.054)
+
+    def panel(self, key, title):
+        page = self.page(key)
+        page.set_bin("fixed", 43)
+        card(page, "glass", (0.012, 1.544, -0.824, 0.824), (0.027, 0.024, 0.039, 0.85))
+        for z in (-0.824, 0.824):
+            self.rule(page, 0.012, z, 1.532)
+        for x in (0.012, 1.54):
+            card(page, "panel-edge", (x, x + 0.004, -0.824, 0.824), CRIMSON)
+        self.text(page, title, 0.134, 0.626, 0.093, BONE, 1)
+        self.rule(page, 0.14, 0.553, 1.27)
+        return page
 
     def page(self, key):
         page = self.root.attach_new_node(key)
@@ -149,7 +198,8 @@ class Menus:
             text2_fg=RED,
             scale=size,
             pos=(x, 0, y),
-            relief=None,
+            relief=DGG.FLAT,
+            frameColor=(0, 0, 0, 0),
             pad=(0.21, 0.18),
             pressEffect=False,
             rolloverSound=None,
@@ -157,7 +207,36 @@ class Menus:
             command=command,
         )
         self.buttons.append(button)
+        marker = self.text(page, ">", x - size * 0.94, y, size, GOLD)
+        marker.set_transparency(TransparencyAttrib.M_alpha)
+        marker.set_alpha_scale(0)
+        self.hover[button] = (marker, 0)
+        button.bind(DGG.ENTER, self.enter, [button])
+        button.bind(DGG.EXIT, self.leave, [button])
         return button
+
+    def enter(self, button, event):
+        if self.focus != button:
+            self.focus = button
+            self.game.round.audio.play("task_tick", volume=0.16)
+
+    def leave(self, button, event):
+        if self.focus == button:
+            self.focus = None
+
+    def update(self, dt):
+        self.root.set_scale(min(1, self.game.get_aspect_ratio() / 1.61))
+        shift = 16 / max(1, self.game.win.get_y_size() * self.root.get_sx())
+        for button, (marker, amount) in self.hover.items():
+            target = float(self.focus == button and not button.is_hidden())
+            if amount == target:
+                continue
+            amount += (target - amount) * (1 - exp(-17 * dt))
+            if abs(amount - target) < 0.01:
+                amount = target
+            self.hover[button] = (marker, amount)
+            marker.set_alpha_scale(amount)
+            button["text_pos"] = (shift * amount / button.get_sx(), 0)
 
     def rule(self, page, x, y, width):
         card(page, "hairline", (x, x + width, y, y + 0.003), LINE)
@@ -187,15 +266,17 @@ class Menus:
         )
 
     def show(self, key):
+        self.focus = None
+        home = self.game.state == "MENU"
         for k, page in self.pages.items():
-            page.show() if k == key else page.hide()
-        if key == "PLAYING":
+            visible = k == key or (home and k == "MENU")
+            page.show() if visible else page.hide()
+        self.scrim.show() if home else self.scrim.hide()
+        if home or key in ("PLAYING", "JUMPSCARE"):
             self.veil.hide()
         else:
             self.veil.show()
-            self.veil.set_color(
-                0.009, 0.009, 0.014, 1 if key == "INTRO" else 0.52 if key == "MENU" else 0.84
-            )
+            self.veil.set_color(0.009, 0.009, 0.014, 1 if key == "INTRO" else 0.84)
 
     def fade(self, t):
         self.veil.set_color(0, 0, 0, 1 - t * t * (3 - 2 * t))
@@ -218,9 +299,13 @@ class Menus:
 
     def readout(self, key):
         v = self.game.settings[key]
-        self.values[key].node().set_text(
-            f"{v:.2f}" if key == "sensitivity" else f"{v:.0%}" if key == "volume" else str(round(v))
-        )
+        if key == "sensitivity":
+            label = f"{v:.2f}"
+        elif key == "fov":
+            label = str(round(v))
+        else:
+            label = f"{v:.0%}"
+        self.values[key].node().set_text(label)
 
     def slide(self, key):
         value = round(self.sliders[key]["value"], 0 if key == "fov" else 2)
@@ -231,11 +316,12 @@ class Menus:
         self.game.change("quality", value)
         self.sync()
 
-    def toggle(self):
-        self.game.change("fps", not self.game.settings["fps"])
+    def toggle(self, key="fps"):
+        self.game.change(key, not self.game.settings[key])
         self.sync()
 
     def sync(self):
         for name, button in self.options.items():
             button["text0_fg"] = RED if name == self.game.settings["quality"] else GRAY
+        self.fullscreen["text"] = "ON" if self.game.settings["fullscreen"] else "OFF"
         self.fps["text"] = "ON" if self.game.settings["fps"] else "OFF"

@@ -402,7 +402,8 @@
     {
       "id": "T1",
       "room": "kitchen",
-      "name": "Oven task",
+      "name": "Vent Oven Valve",
+      "area": "Bakery",
       "x": 3,
       "y": 29.75,
       "z": 0
@@ -410,7 +411,8 @@
     {
       "id": "T2",
       "room": "kitchen",
-      "name": "Fuse Breaker",
+      "name": "Restore Fuse Box",
+      "area": "Kitchen",
       "x": 6,
       "y": 35,
       "z": 0
@@ -418,7 +420,8 @@
     {
       "id": "T3",
       "room": "parlor",
-      "name": "Christmas tree task",
+      "name": "Splice Tree Lights",
+      "area": "Parlor",
       "x": 26,
       "y": 10,
       "z": 0
