@@ -106,6 +106,8 @@ class Dressing:
                             0.018,
                         )
                 continue
+            if "table" in self.floor.models:
+                continue
             for i in (-1, 1):
                 plate = turn(
                     p,

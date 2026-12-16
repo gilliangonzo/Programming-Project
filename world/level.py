@@ -9,6 +9,7 @@ from graphics.geometry import box_mesh
 from graphics.textures import surfaces
 from world.collision import CollisionWorld
 from world.dressing import Dressing
+from world.model_fit import fit_module
 from world.traversal import Hazards, Hinge
 
 MODULES = {
@@ -48,10 +49,12 @@ class Floor:
             if path.is_file():
                 try:
                     model = NodePath(gltf.load_model(str(path)))
-                    bounds = model.get_tight_bounds()
-                    if bounds is None:
+                    if module in ("floor", "wall", "doorway", "table"):
+                        model = fit_module(model, module, self.spec)
+                    elif model.get_tight_bounds() is None:
                         raise ValueError("model has no geometry")
-                    self.models[module] = (model, bounds[1].z if module == "floor" else 0)
+                    self.models[module] = model
+                    print(f"Loaded {path.name}", flush=True)
                 except (OSError, ValueError, RuntimeError, KeyError, IndexError) as error:
                     logging.getLogger(__name__).warning(
                         "Using procedural mesh for %s (%s)", filename, error
@@ -81,9 +84,8 @@ class Floor:
     def place_model(self, module, x, y, z, heading=0, parent=None):
         if module not in self.models:
             return False
-        template, surface_offset = self.models[module]
-        path = template.copy_to(parent or self.visuals)
-        path.set_pos(x, y, z - surface_offset)
+        path = self.models[module].copy_to(parent or self.visuals)
+        path.set_pos(x, y, z)
         path.set_h(heading)
         return True
 

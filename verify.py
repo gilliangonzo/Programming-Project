@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from panda3d.core import load_prc_file_data
+from panda3d.core import ClockObject, GeomVertexReader, load_prc_file_data
 
 from engine.game import Game
 from engine.settings import PRESETS, load
@@ -90,6 +90,40 @@ def check_assets():
 
 
 def check_models(g):
+    # Check the real module fits. The triangle below is only a prop fixture.
+    spec = g.floor.spec
+    table = spec["furniture_dimensions"]["hiding_table"]
+    half_tile = spec["tile_size"] / 2
+    half_wall = spec["wall_thickness"] / 2
+    ceiling = spec["ceiling_height"]
+    expected = {
+        "floor": ((-half_tile, -half_tile, -0.2), (half_tile, half_tile, 0)),
+        "wall": ((-half_tile, -half_wall, 0), (half_tile, half_wall, ceiling)),
+        "doorway": ((-half_tile, -half_wall, 0), (half_tile, half_wall, ceiling)),
+        "table": (
+            (-table["width"] / 2, -table["depth"] / 2, 0),
+            (table["width"] / 2, table["depth"] / 2, table["top_height"]),
+        ),
+    }
+    model_dir = Path(__file__).parent / "assets/models"
+    for module, (low, high) in expected.items():
+        if not (model_dir / MODULES[module]).is_file():
+            continue
+        model = g.floor.models[module]
+        actual_low, actual_high = model.get_tight_bounds()
+        assert dist(actual_low, low) < 1e-5 and dist(actual_high, high) < 1e-5
+        if module == "table":
+            clear = float("inf")
+            for part in model.find_all_matches("**/+GeomNode"):
+                matrix = part.get_mat(model)
+                for geom in part.node().get_geoms():
+                    vertices = GeomVertexReader(geom.get_vertex_data(), "vertex")
+                    while not vertices.is_at_end():
+                        p = matrix.xform_point(vertices.get_data3f())
+                        if abs(p.x) < table["width"] / 4:
+                            clear = min(clear, p.z)
+            assert abs(clear - table["clear_height"]) < 1e-5
+
     # A tiny valid binary glTF with a single meter-wide triangle.
     binary = struct.pack("<9f", -0.5, 0, 0, 0.5, 0, 0, 0, 1, 0)
     data = {
@@ -122,17 +156,18 @@ def check_models(g):
     )
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        for name in (*MODULES.values(), "the_yob.glb", "gingerbread_henchman.glb"):
+        props = MODULES.keys() - expected.keys()
+        for name in (*(MODULES[prop] for prop in props), "the_yob.glb", "gingerbread_henchman.glb"):
             (directory / name).write_bytes(glb)
         floor = Floor(g.render, Path(__file__).parent / "world/floor1_grid.json", directory)
         try:
-            assert floor.models.keys() == MODULES.keys(), floor.models.keys()
+            assert floor.models.keys() == props, floor.models.keys()
             for cls in (Gingerbread, Yob):
                 enemy = cls(floor, directory, g.round.points)
                 assert not hasattr(enemy, "rig") and enemy.node.get_tight_bounds()
         finally:
             floor.root.remove_node()
-    print("PASS: temporary GLB overrides for architecture, props and enemies")
+    print("PASS: installed module sizing, table clearance, prop and enemy GLB overrides")
 
 
 def check_sabotage(g, counts):
@@ -525,9 +560,16 @@ def verify(g):
         assert r.tasks.unlocked and f.exit_panel.is_hidden()
         if cycle == 0:
             p.body.set_pos(2.6, 2, 0)
+            # Keep enemy progress independent of render speed during the benchmark.
+            mode = g.clock.get_mode()
+            g.clock.set_mode(ClockObject.M_non_real_time)
+            g.clock.set_dt(1 / 120)
             start = perf_counter()
-            for _ in range(300):
-                g.taskMgr.step()
+            try:
+                for _ in range(300):
+                    g.taskMgr.step()
+            finally:
+                g.clock.set_mode(mode)
             fps = 300 / (perf_counter() - start)
             assert not r.finished
             print(
