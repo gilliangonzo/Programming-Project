@@ -10,6 +10,7 @@ from systems.navigation import Routes, clear_view
 
 class Enemy:
     cone_limit = 0.35
+    breach_time = 2.4
     reaction = 0
     task_buffer = 0
 
@@ -45,6 +46,8 @@ class Enemy:
         self.zone = self.destination = None
         self.witnessed = False
         self.spotted = self.stun = self.phase = self.lure = 0
+        self.obstruction = None
+        self.battering = 0
         self.path = []
         self.replan = 0
         self.shocked = False
@@ -104,6 +107,38 @@ class Enemy:
             self.floor.collision.bounds, (*self.node.get_pos().xy, self.eye_height), (*point, eye)
         )
 
+    def blocked_door(self, goal, dt, player, audio):
+        door = next(
+            (
+                d
+                for d in self.floor.doors
+                if d.closed and d.box.overlaps_body(*goal, 0, self.height, self.radius)
+            ),
+            None,
+        )
+        if door is not self.obstruction:
+            self.obstruction, self.battering = door, 0
+        if not door:
+            return False
+        self.node.look_at(*door.center, 0)
+        boss = self.kind == "the_yob"
+        if boss and self.state == "PATROL":
+            self.index = (self.index - 2) % len(self.route)
+            self.destination = None
+            self.path.clear()
+            return True
+        if self.state == "SEARCH":
+            self.state = "INVESTIGATE"
+        if not self.battering or int(self.battering / 0.6) != int((self.battering + dt) / 0.6):
+            audio.play("door_slam" if boss else "vault_thud", door.node)
+            if boss:
+                player.shake = 0.16 * max(0, 1 - dist(player.body.get_pos().xy, door.center) / 6)
+        self.battering += dt
+        if self.battering >= self.breach_time - 1e-8:
+            door.force(boss, audio)
+            self.obstruction, self.battering = None, 0
+        return True
+
     def update(self, dt, player, zone, noises, audio):
         self.clock += dt
         pos = tuple(self.node.get_pos().xy)
@@ -111,14 +146,19 @@ class Enemy:
         if hasattr(self, "rig"):
             self.rig.pose(self.clock, self.phase, player, self.state == "CHASE", self.stun > 0)
         if self.stun > 0:
+            self.obstruction, self.battering = None, 0
             self.recover(dt)
             self.spotted = 0
             self.state, self.search = "SEARCH", 3.5
             return False
         if dist(pos, point) <= 10 or self.state == "CHASE":
-            self.visible = self.sees(point, player.eye, player.flashlight_on, player.crouched)
+            self.visible = self.sees(
+                point, player.eye + player.body.get_z(), player.flashlight_on, player.crouched
+            )
         elif self.clock >= self.next_scan:
-            self.visible = self.sees(point, player.eye, player.flashlight_on, player.crouched)
+            self.visible = self.sees(
+                point, player.eye + player.body.get_z(), player.flashlight_on, player.crouched
+            )
             self.next_scan = (int(self.clock * 14 - self.slot / 3) + 1 + self.slot / 3) / 14
         visible = self.visible
         if zone != self.zone:
@@ -174,12 +214,16 @@ class Enemy:
             self.replan = 0.18
         while self.path and dist(self.path[0], pos) < 0.075:
             self.path.popleft()
+        if not self.path or (tracking and not noticed):
+            self.obstruction, self.battering = None, 0
         if tracking and not noticed:
             # Face the player during the reaction window instead of rushing a task noise.
             if dist(pos, point) > 0.001:
                 self.node.look_at(*point, 0)
         elif self.path:
             goal = self.path[0]
+            if self.blocked_door(goal, dt, player, audio):
+                return False
             direction = Vec3(goal[0] - pos[0], goal[1] - pos[1], 0)
             speed = self.chase_speed() if self.state == "CHASE" else self.walk
             if self.rage > 0 and self.state in ("SEARCH", "CHASE"):

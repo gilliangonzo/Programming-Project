@@ -4,6 +4,7 @@ import ast
 
 import json
 import struct
+import sys
 import wave
 from math import dist
 from pathlib import Path
@@ -85,7 +86,7 @@ def check_assets():
         assert all(
             tex.get_x_size() == tex.get_y_size() == 512 and tex.has_ram_image() for tex in textures
         )
-    print("PASS: 9 PBR maps, 13 WAVs and custom audio override")
+    print(f"PASS: 9 PBR maps, {len(DURATIONS)} WAVs and custom audio override")
 
 
 def check_models(g):
@@ -138,7 +139,7 @@ def check_sabotage(g, counts):
     p, r = g.player, g.round
     wire = r.sabotage
     before = counts()
-    for pos in ((6.55, 1.77), (18.96, 1.48), (14.95, 5.83)):
+    for pos in ((7.25, 2.83), (18.96, 1.48), (14.95, 5.83)):
         p.body.set_pos(*pos, 0)
         r.update(0.01, False)
         r.update(0.01, True)
@@ -179,7 +180,7 @@ def check_sabotage(g, counts):
     rig()
     boss = r.yob
     boss.reset()
-    boss.node.set_pos(5.8, 2, 0)
+    boss.node.set_pos(4.75, 2, 0)
     p.body.set_pos(3, 2, 0)
     p.body.set_h(90)
     r.ornaments.held = 1
@@ -207,6 +208,165 @@ def check_sabotage(g, counts):
     assert counts() == before and not wire.armed and wire.count == wire.held == 0
     assert all(not k.is_hidden() for k in wire.kits)
     print("PASS: 3 kits, carry cap, setup, crouch, snap, both stun durations, rage, pool reset")
+
+
+def check_traversal(g, counts):
+    f, p, r = g.floor, g.player, g.round
+    g.play()
+    g.advance_intro(3)
+    base = counts()
+    wire = r.sabotage
+    door = f.doors[0]
+    assert len(f.doors) == 5
+    assert all(pt in r.yob.routes.links for pt in ((4.75, 2), (11.25, 2), (7, 0.75), (7, 3)))
+
+    def move(sprint=False, low=False, forward=1, **keys):
+        p.move(0.01, 0, forward, sprint=sprint, crouch=low, **keys)
+        p.hand.update(0.01, p, 0, p.sprinting, g.camLens)
+
+    p.body.set_pos(15.54, 2, 0)
+    r.update(0.01, True)
+    assert f.doors[2].duration and not r.tasks.active
+    f.doors[2].update(0.48, p, [])
+    assert f.doors[2].closed
+    r.update(0.01, False)
+    assert r.tasks.prompt == "[E] OPEN"
+    r.update(0.01, True)
+    f.doors[2].update(0.48, p, [])
+    assert not f.doors[2].closed
+    r.reset()
+    wire.held = 1
+    p.body.set_x(2.9)
+    for _ in range(24):
+        r.update(0.05, True)
+    assert wire.armed and not door.closed and not door.duration and not r.ornaments.held
+    move(True)
+    stamina = p.stamina
+    for i in range(62):
+        move(True, i == 0)
+        if not i:
+            assert p.scrape and p.slide and abs(stamina - p.stamina - 0.22) < 1e-6
+            r.noise.traversal(0.01, p, f.hazards, r.audio)
+            assert r.noise.events[-1][1] == 9
+            r.noise.events.clear()
+        if i == 25:
+            assert p.eye == 0.68 and abs(p.view.get_r()) > 4 and g.camLens.get_hfov() > p.fov + 10
+        r.update(0.01, False)
+    assert p.body.get_x() > 4.3 and wire.armed and p.recovery and not p.slide, (
+        p.body.get_pos(),
+        wire.armed,
+        p.recovery,
+        p.slide,
+        wire.count,
+    )
+    p.reset()
+    p.body.set_pos_hpr(6.7, 3.46, 0, 180, 0, 0)
+    move(True)
+    for i in range(63):
+        move(True, i == 0, forward=0)
+    assert p.crouched and not p.recovery and f.collision.blocked(*p.body.get_pos(), 1.75, p.radius)
+    assert not f.collision.blocked(*p.body.get_pos(), p.eye + 0.10, p.radius)
+    p.reset()
+    for _ in range(14):
+        move(True, glance=True)
+    assert abs(p.view.get_h() - 155) < 0.01 and p.body.get_x() > 3.2
+    for _ in range(16):
+        move(turn=True, forward=0)
+    assert abs(p.body.get_h() - 90) < 0.01 and abs(p.view.get_h()) < 0.01 and p.turn_cd > 0
+    print("PASS: sprint slide, wire clearance, headroom, recovery, look-back and quick-turn")
+
+    for table in p.tables:
+        for side in (-1, 1):
+            p.reset()
+            p.body.set_pos_hpr(
+                table["x"], table["y"] + side * 1.12, 0, 180 if side > 0 else 0, 0, 0
+            )
+            for i in range(42):
+                move(vault=i == 0)
+                assert not f.collision.blocked(*p.body.get_pos(), 1.75, p.radius)
+                if i == 20:
+                    assert p.body.get_z() > 1.15
+            assert (
+                p.landed
+                and abs(p.stamina - 0.82) < 1e-6
+                and f.room_at(p.body.get_pos()) == "dining"
+            )
+            assert (p.body.get_y() - table["y"]) * side < -0.85
+    r.noise.traversal(0.01, p, f.hazards, r.audio)
+    assert r.noise.events[-1][1] == 8
+    p.reset()
+    p.body.set_pos_hpr(6.7, 3, 0, 180, 0, 0)
+    f.collision.add_box((6.7, 0.95, 1), (0.4, 0.4, 2))
+    move(vault=True)
+    assert not p.vault and p.stamina == 1
+    f.collision.bounds.pop()
+    f.collision.node.node().remove_solid(len(f.collision.bounds))
+    print("PASS: both table arcs in both directions and blocked landing rejection")
+
+    for center in f.hazards.patches:
+        for sprint, low, slide in (
+            (False, False, False),
+            (True, False, False),
+            (False, True, False),
+            (True, True, True),
+        ):
+            p.reset()
+            p.body.set_pos(*center, 0)
+            if slide:
+                move(True)
+            move(sprint, low)
+            f.hazards.reset()
+            r.noise.events.clear()
+            for _ in range(2):
+                f.hazards.update(0.01, p, r.noise, r.audio)
+            assert [radius for _, radius in r.noise.events] == ([] if low and not slide else [11])
+    print("PASS: three hazards, walk/sprint/slide, silent crouch and retrigger suppression")
+
+    for menu in (False, True):
+        r.reset()
+        p.body.set_pos(4.48, 2, 0)
+        move(True)
+        r.update(0.01, True)
+        assert door.duration == 0.18
+        door.update(0.16, p, [])
+        assert not door.closed
+        door.update(0.01, p, [])
+        assert door.closed and f.collision.blocked(4, 2, 0, 1.75, p.radius)
+        assert not clear_view(f.collision.bounds, (3, 2, 1), (5, 2, 1))
+        p.body.set_pos(2.6, 2, 0)
+        for enemy, frames, x in ((r.active[0], 80, 4.5), (r.yob, 48, 4.75)):
+            enemy.reset()
+            enemy.node.set_pos(x, 2, 0)
+            enemy.node.look_at(3, 2, 0)
+            assert not enemy.sees((2.6, 2), 1.65)
+            enemy.state, enemy.target = "INVESTIGATE", (2.6, 2)
+            for _ in range(frames - 1):
+                enemy.update(0.05, p, None, [], r.audio)
+                assert door.closed and enemy.node.get_x() == x
+            enemy.update(0.05, p, None, [], r.audio)
+            assert not door.closed
+            if enemy is not r.yob:
+                assert not door.broken
+                door.start("CLOSE")
+                door.update(0.48, p, [])
+        assert door.broken and door.node.is_hidden() and wire.wooden
+        wire.update(0.02, p, 0)
+        assert not wire.sparks[0][0].is_hidden()
+        assert clear_view(f.collision.bounds, (3, 2, 1), (5, 2, 1))
+        f.doors[1].start("CLOSE")
+        f.doors[1].update(0.48, p, [])
+        assert f.doors[1].closed
+        if menu:
+            g.main_menu()
+        else:
+            r.finish(r.yob)
+            g.messenger.send("r")
+            g.advance_intro(3)
+        assert counts() == base and all(
+            not d.closed and not d.broken and not d.node.is_hidden() for d in f.doors
+        )
+        assert all(s.is_hidden() for s, _ in wire.sparks)
+    print("PASS: slam, LOS, 4s pry, 2.4s breach, pooled splinters, R and menu resets")
 
 
 def verify(g):
@@ -265,6 +425,21 @@ def verify(g):
     g.resume()
     print("PASS: saved settings, MSAA buffers, shadow presets, intro and pause")
     check_sabotage(g, counts)
+
+    def guard(frame, event, arg):
+        if event == "call" and frame.f_globals.get("__name__") in (
+            "graphics.geometry",
+            "graphics.textures",
+        ):
+            raise AssertionError("Runtime graphics allocation: " + frame.f_code.co_name)
+
+    previous = sys.getprofile()
+    sys.setprofile(guard)
+    try:
+        check_traversal(g, counts)
+    finally:
+        sys.setprofile(previous)
+    print("PASS: no mesh or texture builders called during traversal and resets")
     g.play()
     g.advance_intro(3)
     # Offscreen frames skip the input branch, including the spring and FOV update.
@@ -295,7 +470,7 @@ def verify(g):
         assert g.render.has_light(spot) == on and p.flashlight_on == on
     assert not clear_view(f.collision.bounds, (3, 1, 0.75), (5, 1, 1.65))
     assert clear_view(f.collision.bounds, (3, 2, 0.75), (5, 2, 1.65))
-    assert not clear_view(f.collision.bounds, (6, 0.85, 0.75), (6, 0.85, 1.65))
+    assert not clear_view(f.collision.bounds, (6.7, 1.88, 0.75), (6.7, 1.88, 1.65))
     print("PASS: one shadow caster, F, wall/door & table LOS")
     assert len(r.active) == 1 and r.yob.node.is_hidden()
     cookie = r.active[0]

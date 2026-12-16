@@ -43,7 +43,7 @@ class Sabotage:
         spec = self.floor.spec
         self.doors = [Door(root, d, spec["doorway_size"]["width"]) for d in spec["doorways"]]
         self.kits = []
-        for x, y, z in ((6.55, 1.16, 1.14), (18.96, 1.48, 0.01), (14.95, 5.83, 0.01)):
+        for x, y, z in ((7.25, 2.19, 1.14), (18.96, 1.48, 0.01), (14.95, 5.83, 0.01)):
             kit = root.attach_new_node("copper spool")
             for i in range(5):
                 turn(
@@ -69,6 +69,7 @@ class Sabotage:
         for puff in self.smoke:
             puff.set_transparency(TransparencyAttrib.M_alpha)
             puff.set_depth_write(False)
+        self.wood = surface("Splinter", (0.61, 0.29, 0.105), 0.86)[0]
         self.limit = 12
         self.reset()
 
@@ -77,6 +78,7 @@ class Sabotage:
         self.target = None
         self.armed = set()
         self.age = 2
+        self.wooden = False
         self.scene.clear_light(self.flash)
         self.flash.node().set_color((0, 0, 0, 1))
         for door in self.doors:
@@ -84,6 +86,8 @@ class Sabotage:
         for kit in self.kits:
             kit.show()
         for spark, _ in self.sparks:
+            spark.set_material(ICE[0], 1)
+            spark.set_scale(1)
             spark.hide()
         for puff in self.smoke:
             puff.hide()
@@ -128,6 +132,15 @@ class Sabotage:
                         self.audio.play("task_tick")
                     return "[E] TAKE WIRE KIT"
         return ""
+
+    def splinters(self, center):
+        self.scene.clear_light(self.flash)
+        self.flash.set_pos(*center, 1.2)
+        self.wooden = True
+        self.age = 0
+        for spark, _ in self.sparks:
+            spark.set_material(self.wood, 1)
+            spark.set_scale(1.4, 0.75, 2.3)
 
     def update(self, dt, player, t):
         for door in tuple(self.armed):
@@ -181,6 +194,11 @@ class Sabotage:
                 door.node.hide()
                 self.count += 1
                 enemy.shock()
+                if self.wooden:
+                    for spark, _ in self.sparks:
+                        spark.set_material(ICE[0], 1)
+                        spark.set_scale(1)
+                    self.wooden = False
                 self.age = 0
                 self.scene.set_light(self.flash)
                 self.flash.set_pos(*door.center, 1.15)

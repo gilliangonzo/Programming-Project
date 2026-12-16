@@ -9,6 +9,7 @@ from graphics.geometry import box_mesh
 from graphics.textures import surfaces
 from world.collision import CollisionWorld
 from world.dressing import Dressing
+from world.traversal import Hazards, Hinge
 
 MODULES = {
     "floor": "gb_floor_4x4.glb",
@@ -64,6 +65,10 @@ class Floor:
         self.build_architecture()
         self.build_furniture()
         self.decor.rooms()
+        self.doors = [
+            Hinge(self, d) for d in self.spec["doorways"] if "outside" not in d["connects"]
+        ]
+        self.hazards = Hazards(self)
         self.visuals.flatten_strong()
         self.visuals.set_collide_mask(BitMask32.all_off())
 

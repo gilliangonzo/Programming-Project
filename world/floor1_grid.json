@@ -172,8 +172,8 @@
       "id": "H1",
       "room": "dining",
       "type": "hiding_table",
-      "x": 6,
-      "y": 0.85,
+      "x": 6.7,
+      "y": 1.88,
       "z": 0,
       "access_facing": "north",
       "usable_width": 2,
@@ -183,8 +183,8 @@
       "id": "H2",
       "room": "dining",
       "type": "hiding_table",
-      "x": 10,
-      "y": 0.85,
+      "x": 9.3,
+      "y": 1.88,
       "z": 0,
       "access_facing": "north",
       "usable_width": 2,
@@ -276,7 +276,7 @@
   "patrol_waypoints": [
     {
       "x": 10,
-      "y": 2,
+      "y": 3,
       "z": 0
     },
     {

@@ -7,6 +7,7 @@ from panda3d.core import (
     GraphicsWindow,
     KeyboardButton,
     ModifierButtons,
+    MouseButton,
     WindowProperties,
     load_prc_file_data,
 )
@@ -219,6 +220,9 @@ class Game(ShowBase):
                 int(forward) - int(back),
                 sprint=down(KeyboardButton.shift()),
                 crouch=down(KeyboardButton.control()),
+                vault=down(KeyboardButton.space()),
+                turn=down(KeyboardButton.ascii_key("x")),
+                glance=down(KeyboardButton.ascii_key("c")) or down(MouseButton.two()),
             )
             self.player.hand.update(
                 dt, self.player, int(right) - int(left), self.player.sprinting, self.camLens

@@ -170,9 +170,17 @@ class Menus:
         self.rule(page, -1.16, -0.65, 2.26)
         self.text(
             page,
-            "WASD  Move    |    Shift  Sprint    |    Ctrl  Crouch    |    F  Light    |    E  Interact / Rig trap    |    Q  Ornament    |    Esc  Pause",
+            "WASD  Move    |    Shift  Sprint    |    Ctrl  Crouch    |    F  Light    |    Hold E  Rig trap    |    Q  Ornament    |    Esc  Pause",
             -1.16,
-            -0.773,
+            -0.747,
+            0.04,
+            GRAY,
+        )
+        self.text(
+            page,
+            "Sprint+Ctrl  Slide    |    Space  Vault Table    |    E  Doors / Interact    |    C / MMB  Look Back    |    X  180° Turn",
+            -1.16,
+            -0.832,
             0.041,
             GRAY,
         )

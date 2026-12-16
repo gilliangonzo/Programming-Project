@@ -19,6 +19,12 @@ DURATIONS = {
     "exit_alarm": 4,
     "sabotage_arm": 0.44,
     "sabotage_zap": 1.32,
+    "slide_scrape": 0.62,
+    "vault_thud": 0.49,
+    "door_slam": 0.55,
+    "door_break": 0.95,
+    "glass_crunch": 0.46,
+    "door_creak": 0.48,
 }
 
 
@@ -73,6 +79,23 @@ def synth(name):
         crack = noise * (0.18 + (tone(42 - 16 * t) > 0.54)) * env(6)
         recoil = np.tanh(2 * tone(119 - 41 * t) + tone(181 - 59 * t) + 0.25 * noise)
         s = crack + 0.83 * tone(62 - 18 * t) * env(4) + 0.6 * recoil * env(3, 0.085)
+    elif name == "slide_scrape":
+        grain = np.convolve(noise, np.ones(12) / 12, mode="same")
+        s = (grain * (1 + 0.27 * tone(32 - 18 * t)) + 0.11 * tone(280 - 134 * t)) * env(2.9)
+    elif name == "vault_thud":
+        s = noise * 0.16 * env(18) + (tone(87) + 0.46 * tone(159)) * env(13, 0.036)
+    elif name == "door_creak":
+        s = (0.23 * bell(315 + 54 * t + 3 * tone(7)) + 0.04 * noise) * env(4)
+    elif name in ("door_slam", "door_break"):
+        s = (tone(76) + 0.64 * tone(143) + noise * 0.38) * env(12) + tone(206) * env(23, 0.039)
+        if name == "door_break":
+            s += 1.4 * tone(49) * env(5)
+            for delay in rng.uniform(0.01, 0.31, 18):
+                s += (0.67 * noise + tone(rng.uniform(520, 2300))) * env(93, delay)
+    elif name == "glass_crunch":
+        s = np.diff(noise, prepend=0) * env(46)
+        for delay in rng.uniform(0, 0.21, 25):
+            s += (noise * 0.46 + tone(rng.uniform(2600, 8800))) * env(55, delay)
     elif name == "heartbeat":
         s = tone(56) * env(18) + 0.68 * tone(67) * env(21, 0.205)
     elif name == "task_tick":

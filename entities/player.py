@@ -1,6 +1,11 @@
-from math import copysign, exp, hypot
+from math import copysign, exp, hypot, pi, sin
 
 from panda3d.core import Vec3
+
+
+def smooth(t):
+    t = min(1, max(0, t))
+    return t * t * (3 - 2 * t)
 
 
 class Player:
@@ -15,7 +20,11 @@ class Player:
         dimensions = spec["player"]
         self.fov = 78
         self.hand = None
+        self.flashlight_on = True
         self.collision = collision
+        self.rooms = spec["rooms"]
+        self.tables = [z for z in spec["hide_zones"] if z["type"] == "hiding_table"]
+        self.table = spec["furniture_dimensions"]["hiding_table"]
         self.standing_eye = dimensions["standing_eye_height"]
         self.crouched_eye = dimensions["crouched_eye_height"]
         self.radius = dimensions["capsule_radius"]
@@ -41,63 +50,189 @@ class Player:
         self.motion = 0.0
         self.is_hidden = False
         self.step_radius = 0
-        self.distance = 0
+        self.distance = self.speed = self.pitch = 0
+        self.sprinting = self.was_low = self.was_space = self.was_turn = False
+        self.slide = self.slide_cd = self.recovery = self.roll = 0
+        self.vault = self.vault_cd = self.heave = self.effort = 0
+        self.turn = self.turn_cd = self.glance = self.shake = 0
+        self.scrape = self.landed = False
 
     @property
     def crouched(self):
-        return self.eye <= self.crouched_eye + 0.025
+        return self.slide > 0 or self.eye <= self.crouched_eye + 0.025
 
     def look(self, dx, dy):
         self.body.set_h((self.body.get_h() - dx * self.LOOK_SENSITIVITY + 180) % 360 - 180)
         if self.hand is not None:
             self.hand.velocity.x += max(-65, min(65, dx * 0.31))
             self.hand.velocity.y += max(-65, min(65, dy * 0.31))
-        pitch = self.view.get_p() - dy * self.LOOK_SENSITIVITY
-        self.view.set_p(max(-85, min(85, pitch)))
+        pitch = self.pitch - dy * self.LOOK_SENSITIVITY
+        self.pitch = max(-85, min(85, pitch))
+        self.view.set_p(self.pitch)
 
-    def move(self, dt, strafe, forward, *, sprint, crouch):
+    def landing(self, x, y, direction):
+        half = self.table["depth"] / 2
+        for table in self.tables:
+            side = 1 if y > table["y"] else -1
+            gap = abs(y - table["y"]) - half
+            if (
+                abs(x - table["x"]) > self.table["width"] / 2 - self.radius
+                or direction.y * side > -0.5
+                or not self.radius - 1e-5 <= gap <= 1.2
+            ):
+                continue
+            end = table["y"] - side * (half + self.radius + 0.08)
+            if not any(
+                r["x"] < x < r["x"] + r["width"] and r["y"] < end < r["y"] + r["depth"]
+                for r in self.rooms
+            ):
+                continue
+            # Sweep the whole lane above the top, including both vertical transitions.
+            h = self.standing_eye + self.HEAD_CLEARANCE
+            if any(self.collision.blocked(x, yy, 0, h + 1.25, self.radius) for yy in (y, end)):
+                continue
+            if not any(
+                self.collision.blocked(x, y + (end - y) * i / 32, 1.15, h + 0.10, self.radius)
+                for i in range(33)
+            ):
+                return end
+
+    def move(self, dt, strafe, forward, *, sprint, crouch, vault=False, turn=False, glance=False):
         x, y, feet = self.body.get_pos()
-        if self.eye < self.standing_eye and not crouch:
-            crouch = self.collision.blocked(
-                x, y, feet, self.standing_eye + self.HEAD_CLEARANCE, self.radius
+        self.scrape = self.landed = False
+        self.slide_cd = max(0, self.slide_cd - dt)
+        self.vault_cd = max(0, self.vault_cd - dt)
+        self.turn_cd = max(0, self.turn_cd - dt)
+        self.recovery = max(0, self.recovery - dt)
+        self.effort = max(0, self.effort - dt * 2)
+        self.shake = max(0, self.shake - dt)
+        if turn and not self.was_turn and self.turn_cd < 1e-8:
+            self.turn, self.turn_cd = 0.16, 0.6
+        if self.turn:
+            before = smooth(self.turn / 0.16)
+            self.turn = max(0, self.turn - dt)
+            self.body.set_h(
+                (self.body.get_h() + 180 * (before - smooth(self.turn / 0.16)) + 180) % 360 - 180
             )
-        target_eye = self.crouched_eye if crouch else self.standing_eye
-        delta = target_eye - self.eye
-        proposed = self.eye + copysign(min(abs(delta), 4.6 * dt), delta)
-        self.eye = proposed
-        self.view.set_z(proposed)
-
-        lowered = crouch or self.eye < self.standing_eye - 0.025
+        looking = glance and (strafe or forward or self.slide or self.vault)
+        self.glance = min(1, max(0, self.glance + (dt if looking else -dt) / 0.14))
+        self.view.set_h(155 * smooth(self.glance))
         movement = Vec3(strafe, forward, 0)
         if movement.length_squared() > 1:
             movement.normalize()
-        sprinting = sprint and not lowered and not self.exhausted and self.stamina > 0
-        speed = (
-            self.CROUCH_SPEED if lowered else self.SPRINT_SPEED if sprinting else self.WALK_SPEED
-        )
-        if self.burst > 0:
-            speed *= 1.42
         direction = self.body.get_quat().xform(movement)
-        nx, ny = self.collision.slide(
-            x,
-            y,
-            feet,
-            direction.x * speed * dt,
-            direction.y * speed * dt,
-            self.eye + self.HEAD_CLEARANCE,
-            self.radius,
-        )
-        self.body.set_pos(nx, ny, feet)
-        distance = hypot(nx - x, ny - y)
-        self.distance = distance
-        self.step_radius = 0 if lowered else 10 if sprinting else 3
-        if sprinting and distance > 0.00001:
-            self.stamina = max(0, self.stamina - 0.30 * dt)
-            self.exhausted = self.stamina == 0
+        if not self.slide and not self.vault and self.eye >= self.standing_eye - 0.025:
+            if (
+                crouch
+                and not self.was_low
+                and sprint
+                and self.sprinting
+                and self.speed >= 0.9 * self.SPRINT_SPEED
+                and self.stamina >= 0.22
+                and self.slide_cd < 1e-8
+            ):
+                self.slide, self.slide_cd = 0.62, 1.4
+                self.roll = -5.5 if strafe >= 0 else 5.5
+                self.stamina -= 0.22
+                self.scrape = True
+                self.effort = 1
+            elif vault and not self.was_space and self.vault_cd < 1e-8 and self.stamina >= 0.18:
+                end = self.landing(x, y, direction)
+                if end is not None:
+                    self.start_y, self.end_y = y, end
+                    self.vault, self.vault_cd = 0.42, 1
+                    self.stamina -= 0.18
+                    self.effort = 1
+        self.was_low, self.was_space, self.was_turn = crouch, vault, turn
+        self.sprinting = False
+        self.step_radius = 0
+        self.heave = 0
+        if self.vault:
+            self.vault = max(0, self.vault - dt)
+            t = 1 - self.vault / 0.42
+            self.heave = sin(pi * t)
+            ny = self.start_y + (self.end_y - self.start_y) * smooth((t - 0.21) / 0.58)
+            nx = x
+            feet = 1.15 * smooth(min(t, 1 - t) / 0.21) + 0.10 * self.heave
+            if self.vault < 1e-8:
+                self.vault = feet = self.heave = 0
+                self.landed = True
+        elif self.slide:
+            a = self.slide / 0.62
+            self.slide = max(0, self.slide - dt)
+            b = self.slide / 0.62
+            travel = self.SPRINT_SPEED * 0.62 * (0.32 * (a - b) + 1.03 * (a**3 - b**3) / 3)
+            self.eye = max(0.68, self.eye - 13 * dt)
+            nx, ny = self.collision.slide(
+                x,
+                y,
+                0,
+                self.momentum.x * travel,
+                self.momentum.y * travel,
+                self.crouched_eye + self.HEAD_CLEARANCE,
+                self.radius,
+            )
+            if self.eye > self.crouched_eye and self.collision.blocked(
+                nx, ny, 0, self.eye + self.HEAD_CLEARANCE, self.radius
+            ):
+                self.eye = self.crouched_eye
+            if self.slide < 1e-8:
+                self.slide = 0
+                self.eye = self.crouched_eye
+                if not crouch and not self.collision.blocked(
+                    nx, ny, 0, self.standing_eye + self.HEAD_CLEARANCE, self.radius
+                ):
+                    self.recovery = 0.25
         else:
-            self.stamina = min(1, self.stamina + 0.22 * dt)
-            if self.stamina >= 0.25:
-                self.exhausted = False
-        self.sprinting = sprinting
-        observed = min(1, distance / (self.SPRINT_SPEED * dt)) if dt else 0
+            if self.eye < self.standing_eye and not crouch:
+                crouch = self.collision.blocked(
+                    x, y, feet, self.standing_eye + self.HEAD_CLEARANCE, self.radius
+                )
+            target = self.crouched_eye if crouch else self.standing_eye
+            delta = target - self.eye
+            self.eye += copysign(min(abs(delta), 4.6 * dt), delta)
+            lowered = crouch or self.eye < self.standing_eye - 0.025
+            self.sprinting = bool(
+                sprint
+                and movement.length_squared()
+                and not lowered
+                and not self.exhausted
+                and self.stamina > 0
+                and not self.recovery
+            )
+            speed = (
+                self.CROUCH_SPEED
+                if lowered
+                else self.SPRINT_SPEED
+                if self.sprinting
+                else self.WALK_SPEED
+            )
+            if self.recovery:
+                speed *= 0.78
+            if self.burst > 0:
+                speed *= 1.42
+            nx, ny = self.collision.slide(
+                x,
+                y,
+                feet,
+                direction.x * speed * dt,
+                direction.y * speed * dt,
+                self.eye + self.HEAD_CLEARANCE,
+                self.radius,
+            )
+            self.step_radius = 0 if lowered else 10 if self.sprinting else 3
+            if self.sprinting and hypot(nx - x, ny - y) > 1e-5:
+                self.momentum = Vec3(nx - x, ny - y, 0).normalized()
+                self.stamina = max(0, self.stamina - 0.30 * dt)
+                self.exhausted = self.stamina == 0
+            else:
+                self.stamina = min(1, self.stamina + 0.22 * dt)
+                if self.stamina >= 0.25:
+                    self.exhausted = False
+        self.body.set_pos(nx, ny, feet)
+        self.view.set_z(self.eye)
+        self.view.set_p(self.pitch - 9 * self.heave + self.shake * 6 * sin(88 * self.shake))
+        self.distance = hypot(nx - x, ny - y)
+        self.speed = self.distance / dt if dt else 0
+        observed = min(1, self.speed / self.SPRINT_SPEED)
         self.motion += (observed - self.motion) * (1 - exp(-12 * dt))

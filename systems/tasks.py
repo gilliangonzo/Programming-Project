@@ -39,7 +39,7 @@ class Tasks:
         self.noise.emit_noise(point, 40)
         self.audio.play("exit_alarm", loop=True)
 
-    def update(self, dt, player, held):
+    def update(self, dt, player, held, reach=1.25):
         point = tuple(player.body.get_pos().xy)
         if self.unlocked:
             self.prompt = "Front exit open   /   Return to Entry Hall"
@@ -49,7 +49,7 @@ class Tasks:
                 a
                 for a in self.anchors
                 if a["id"] not in self.done
-                and dist(point, (a["x"], a["y"])) <= 1.25
+                and dist(point, (a["x"], a["y"])) <= reach
                 and clear_view(
                     self.floor.collision.bounds,
                     (*point, player.eye),

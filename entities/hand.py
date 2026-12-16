@@ -59,17 +59,25 @@ class Hand:
 
     def update(self, dt, player, strafe, sprint, lens):
         self.phase += pi * player.distance / 0.78
-        bob = player.motion
+        bob = player.motion * (0.16 if player.slide or player.vault else 1)
         self.velocity -= (self.offset * 125 + self.velocity * 19) * dt
         self.offset += self.velocity * dt
         self.node.set_pos(
-            0.132 + 0.011 * sin(self.phase) * bob, 0.34, -0.114 + 0.012 * cos(2 * self.phase) * bob
+            0.132 + 0.011 * sin(self.phase) * bob,
+            0.34,
+            -0.114
+            - 0.053 * player.heave
+            - 0.008 * player.effort
+            + 0.012 * cos(2 * self.phase) * bob,
         )
         self.node.set_hpr(9 + self.offset.x, 4 + self.offset.y, 2 * sin(self.phase) * bob)
         view = player.view
         view.set_z(player.eye + 0.021 * cos(2 * self.phase) * bob)
         ease = 1 - exp(-9 * dt)
-        view.set_r(view.get_r() + ease * (-1.2 * strafe * min(1, bob * 2) - view.get_r()))
+        roll = player.roll if player.slide else -1.2 * strafe * min(1, bob * 2)
+        view.set_r(view.get_r() + ease * (roll - view.get_r()))
         target = player.fov + (-4 if player.crouched else 8 if sprint and player.distance else 0)
+        if player.slide:
+            target = player.fov + 14
         target += 9 * max(0, (player.burst - 1) * 2.5)
         lens.set_fov(lens.get_hfov() + ease * (target - lens.get_hfov()))

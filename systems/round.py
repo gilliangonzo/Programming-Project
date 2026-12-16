@@ -19,6 +19,8 @@ class Round:
         self.noise = Noise()
         self.ornaments = Ornaments(game.floor, self.noise, self.audio)
         self.sabotage = Sabotage(game, self.noise, self.audio)
+        for door in game.floor.doors:
+            door.effects = self.sabotage
         self.tasks = Tasks(game.floor, self.noise, self.audio)
         points = [(p["x"], p["y"]) for p in game.floor.spec["patrol_waypoints"]]
         models = assets / "models"
@@ -35,12 +37,20 @@ class Round:
         self.color = Vec4(self.light.get_color())
         self.finished = True
 
+    def spawn_point(self, enemy, points, pos):
+        clear = (
+            p
+            for p in points
+            if not self.game.floor.collision.blocked(*p, 0, enemy.height, enemy.radius)
+        )
+        return max(clear, key=lambda p: dist(p, pos))
+
     def advance(self, count):
         game = self.game
         self.stage = game.lighting.stage = count
         if count == 1:
             pos = game.player.body.get_pos().xy
-            spawn = max(self.points, key=lambda p: dist(p, pos))
+            spawn = self.spawn_point(self.yob, self.points, pos)
             self.yob.node.set_pos(*spawn, 0)
             self.yob.node.look_at(*pos, 0)
             self.yob.node.show()
@@ -52,7 +62,7 @@ class Round:
         if count == 2:
             second = self.enemies[2]
             pos = game.player.body.get_pos().xy
-            second.node.set_pos(*max(second.route, key=lambda p: dist(p, pos)), 0)
+            second.node.set_pos(*self.spawn_point(second, second.route, pos), 0)
             second.node.show()
             self.active.append(second)
         if count == 3:
@@ -61,22 +71,78 @@ class Round:
             self.warning = 0
             game.hud.notice.node().set_text("")
 
+    def nearby_door(self, player):
+        point = player.body.get_pos().xy
+        return next(
+            (
+                d
+                for d in self.game.floor.doors
+                if not d.broken
+                and not d.duration
+                and dist(point, d.center) <= 1.25
+                and abs(point[1 - d.axis] - d.center[1 - d.axis]) <= 0.72
+            ),
+            None,
+        )
+
+    def interact_nearby(self, player, held, door):
+        rig = self.sabotage.target
+        if self.tasks.prompt.startswith("[E]") and not rig:
+            self.tap = None
+            return
+        item = self.ornaments.nearby(player)
+        point = player.body.get_pos().xy
+        # A nearby pickup wins unless the threshold is closer during a sprint
+        # or the player is aiming to rig a nearer doorway.
+        threshold = door if player.sprinting else rig
+        if item and threshold and dist(point, threshold.center) < dist(point, item.get_pos().xy):
+            item = None
+        target = item or door
+        if not target:
+            self.tap = None
+            return
+        action = "TAKE ORNAMENT" if item else door.action(player)
+        self.tasks.prompt = "[E] " + action
+        if rig:
+            self.tasks.prompt += "   /   HOLD E TO RIG"
+        pressed = held and not self.held
+        if pressed and rig and action != "SLAM":
+            self.tap = target
+            return
+        released = not held and self.tap is target
+        if not held or self.sabotage.progress > 0.28 or self.tap is not target:
+            self.tap = None
+        if pressed or released:
+            if item:
+                self.ornaments.take(item)
+                return
+            door.start(action)
+            slam = action == "SLAM"
+            self.audio.play("door_slam" if slam else "door_creak", door.node)
+            self.noise.emit_noise(door.center, 11 if slam else 3)
+
     def update(self, dt, held):
         game = self.game
         player = game.player
         self.elapsed += dt
         player.burst = max(0, player.burst - dt)
-        self.step -= player.distance
+        self.noise.traversal(dt, player, game.floor.hazards, self.audio)
+        self.step_delay = max(0, self.step_delay - dt)
+        if player.step_radius:
+            self.step -= player.distance
         if self.step < 0:
             self.step += 0.78
             self.noise.emit_noise(player.body.get_pos(), player.step_radius)
-            if player.distance:
+            if player.distance and not self.step_delay:
                 self.audio.play("footstep_wood")
+                self.step_delay = 0.154
         self.ornaments.update(dt)
-        # Keep an unfinished objective reachable where the oven and doorway overlap.
+        # Compare the oven and the pantry door before consuming the same E press.
         point = player.body.get_pos().xy
+        door = self.nearby_door(player)
+        reach = dist(point, door.center) if door and not self.tasks.active else 1.25
         working = any(
-            a["id"] not in self.tasks.done and dist(point, (a["x"], a["y"])) < 0.72
+            a["id"] not in self.tasks.done and dist(point, (a["x"], a["y"])) <= min(0.72, reach)
             for a in self.tasks.anchors
         )
         if working:
@@ -86,15 +152,13 @@ class Round:
         else:
             prompt = self.sabotage.interact(player, dt, held, held and not self.held)
         self.sabotage.update(dt, player, self.elapsed)
-        won = self.tasks.update(dt, player, held and not prompt and not self.sabotage.target)
+        won = self.tasks.update(dt, player, held and not prompt and not self.sabotage.target, reach)
         if prompt:
             self.tasks.prompt = prompt
             self.tasks.progress = 0
-        item = self.ornaments.nearby(player)
-        if item and not self.tasks.active and not self.tasks.prompt.startswith("[E]"):
-            self.tasks.prompt = "[E] TAKE ORNAMENT"
-            if held and not self.held:
-                self.ornaments.take(item)
+        self.interact_nearby(player, held, door)
+        for door in game.floor.doors:
+            door.update(dt, player, self.active)
         self.held = held
         while self.stage < len(self.tasks.done):
             self.advance(self.stage + 1)
@@ -122,7 +186,7 @@ class Round:
                         self.finish(enemy)
                         return
                     player.burst = 1.4
-                    player.safe_time = self.pulse = 0
+                    player.safe_time = 0
                     enemy.stun = 3
         self.noise.events.clear()
         pos = player.body.get_pos()
@@ -132,10 +196,12 @@ class Round:
         if player.safe_time >= 25:
             player.hp = 2
         stress = player.hp < 2 or (player.is_hidden and near < 6)
-        self.pulse -= dt
-        if stress and self.pulse <= 0:
-            self.audio.play("heartbeat")
-            self.pulse = 0.93 if danger else 1.23
+        if stress != self.heartbeat:
+            self.heartbeat = stress
+            if stress:
+                self.audio.play("heartbeat", loop=True)
+            else:
+                self.audio.stop("heartbeat")
         self.audio.update()
         hud = game.hud
         hud.shade.set_color(
@@ -201,7 +267,12 @@ class Round:
         game.camLens.set_fov(game.player.fov)
         self.stage = game.lighting.stage = 0
         self.held = False
-        self.pulse = self.warning = 0
+        self.tap = None
+        game.floor.hazards.reset()
+        for door in game.floor.doors:
+            door.reset()
+        self.heartbeat = False
+        self.step_delay = self.warning = 0
         self.ornaments.reset()
         self.active = [self.enemies[1]]
         self.yob.walk, self.yob.hearing = Yob.walk, Yob.hearing

@@ -28,6 +28,7 @@ class Hud:
             self.live, "crosshair", (-0.0026, 0.0026, -0.0026, 0.0026), (0.91, 0.89, 0.84, 0.78)
         )
         self.meter = self.live.attach_new_node("meter")
+        self.player = base.player
         self.alpha = 0
         card(self.meter, "stamina-track", (-0.17, 0.17, -0.888, -0.880), (0.71, 0.74, 0.76, 0.18))
         self.stamina = card(
@@ -53,5 +54,8 @@ class Hud:
     def update(self, stamina, hidden):
         self.alpha = min(1, self.alpha + 0.1) if stamina < 1 else max(0, self.alpha - 0.06)
         self.meter.set_color_scale(1, 1, 1, self.alpha)
+        self.stamina.set_color_scale(
+            1, 1 - 0.32 * self.player.effort, 1 - 0.48 * self.player.effort, 1
+        )
         self.stamina.set_sx(max(0.001, stamina))
         self.hidden.show() if hidden else self.hidden.hide()

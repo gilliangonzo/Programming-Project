@@ -25,8 +25,8 @@ class Ornaments:
         # Hang the first bauble just inside the player's opening sightline.
         for pos in (
             (3.51, 2.55, 1.49),
-            (5.49, 1.09, 1.226),
-            (10.52, 1.08, 1.226),
+            (6.19, 2.12, 1.226),
+            (9.82, 2.12, 1.226),
             (17.1, 3.27, 0.097),
             (13.55, 6.91, 0.097),
         ):
