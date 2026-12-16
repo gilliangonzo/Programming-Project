@@ -17,7 +17,6 @@ from entities.hand import Hand
 from entities.player import Player
 from graphics.lighting import Lighting
 from systems.round import Round
-from systems.stealth import Hiding
 from ui.hud import Hud
 from ui.menus import Menus
 from world.level import Floor
@@ -51,7 +50,7 @@ class Game(ShowBase):
         self.player = Player(self.render, self.camera, self.floor.spec, self.floor.collision)
         self.player.hand = Hand(self.player, self.floor)
         self.lighting = Lighting(self, self.player, self.floor.spec["props"])
-        self.hiding = Hiding(self.floor.spec)
+        self.hiding = self.floor.hiding
         self.hud = Hud(self)
         self.clock = ClockObject.get_global_clock()
         self.interactive = isinstance(self.win, GraphicsWindow)
@@ -233,6 +232,7 @@ class Game(ShowBase):
             crouched=self.player.crouched,
             flashlight_on=self.lighting.flashlight_on,
         )
-        self.hud.update(self.player.stamina, self.player.is_hidden)
         self.round.update(dt, self.interactive and down(KeyboardButton.ascii_key("e")))
+        self.player.is_hidden &= not any(e.witnessed for e in self.round.active)
+        self.hud.update(self.player.stamina, self.player.is_hidden)
         return task.cont

@@ -12,7 +12,7 @@ class Tasks:
             source = floor.root.attach_new_node(anchor["id"])
             source.set_pos(anchor["x"], anchor["y"], anchor["z"] + 0.8)
             self.sources[anchor["id"]] = source
-        door = next(d for d in floor.spec["doorways"] if d["id"] == "front_exit")
+        door = next(d for d in floor.spec["doorways"] if d.get("starts_locked"))
         self.exit = (door["x"], door["y"])
         self.unlocked = False
         self.reset()
@@ -31,9 +31,7 @@ class Tasks:
 
     def unlock(self, point):
         collision = self.floor.collision
-        index = collision.bounds.index(self.floor.exit_bounds)
-        collision.node.node().remove_solid(index)
-        collision.bounds.pop(index)
+        collision.remove_box(self.floor.exit_bounds)
         self.floor.exit_panel.hide()
         self.unlocked = True
         self.noise.emit_noise(point, 40)
@@ -42,7 +40,7 @@ class Tasks:
     def update(self, dt, player, held, reach=1.25):
         point = tuple(player.body.get_pos().xy)
         if self.unlocked:
-            self.prompt = "Front exit open   /   Return to Entry Hall"
+            self.prompt = "Front exit open   /   Return to Grand Entry Foyer"
             return dist(point, self.exit) < 0.65
         nearby = next(
             (

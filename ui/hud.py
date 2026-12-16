@@ -35,7 +35,14 @@ class Hud:
             self.meter, "stamina-fill", (0, 0.34, -0.888, -0.880), (0.81, 0.78, 0.67, 0.8)
         )
         self.stamina.set_x(-0.17)
-        self.hidden = self.label(self.live, "HIDDEN", (0, 0, -0.843), 0.034)
+        self.hidden = self.live.attach_new_node("cover-status")
+        card(
+            self.hidden,
+            "cover-background",
+            (-0.102, 0.102, -0.854, -0.805),
+            (0.025, 0.065, 0.055, 0.81),
+        )
+        self.label(self.hidden, "HIDDEN", (0, 0, -0.841), 0.034)
         self.count = self.label(self.live, "", (0, 0, -0.937), 0.034)
         self.notice = self.label(self.live, "", (0, 0, 0.57), 0.039)
         self.update(1, False)

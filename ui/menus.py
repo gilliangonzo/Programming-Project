@@ -48,7 +48,7 @@ class Menus:
             (("PLAY", g.play), ("SETTINGS", g.settings_page), ("QUIT", g.userExit))
         ):
             self.button(main, label, -1.29, -0.146 - i * 0.154, fn)
-        self.text(main, "01    /    ENTRY HALL", -1.29, -0.83, 0.04, GRAY)
+        self.text(main, "01    /    GRAND ENTRY FOYER", -1.29, -0.83, 0.04, GRAY)
         pause = self.page("PAUSED")
         self.header(pause, "Paused")
         for i, (name, fn) in enumerate(

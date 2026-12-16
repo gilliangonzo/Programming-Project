@@ -81,7 +81,7 @@ class Lighting:
             enable_shadows=True,
             enable_fog=True,
             exposure=0.72,
-            max_lights=8,
+            max_lights=6,
             use_normal_maps=True,
             msaa_samples=base.preset[1],
         )
@@ -110,14 +110,17 @@ class Lighting:
         self.cone = beam(self.flashlight, (0, 0.18, 0), 5, 1.83, 0.009)
         self.cone.set_p(-90)
         self.decor = base.floor.decor
-        self.down = beam(self.scene, (8, 2.32, 2.46), 2.45, 1.22, 0.012)
-        self.pantry = beam(self.scene, (18, 2.6, 2.46), 2.45, 1.12, 0.005)
+        lamps = base.floor.spec["lights"]
+        self.down = beam(self.scene, (*lamps["pendant"], 2.46), 2.45, 1.22, 0.012)
+        self.pantry = beam(self.scene, (*lamps["pantry"], 2.46), 2.45, 1.12, 0.005)
         self.stage = 0
         player.flashlight_on = True
         self.scene.set_light(self.flashlight)
 
         self.warm_lights = []
+        self.light_paths = []
         for name, offset_y, height, rgb, phase in (
+            ("hearth", 0, 0.77, (4, 0.86, 0.19), 0.7),
             ("oven", 0.49, 0.82, (4, 0.78, 0.14), 0.4),
             ("christmas_tree", -0.57, 1.23, (2.4, 0.18, 0.075), 2.8),
         ):
@@ -126,19 +129,26 @@ class Lighting:
             light.set_attenuation((1, 0.72, 0.97))
             path = self.scene.attach_new_node(light)
             path.set_pos(prop["x"], prop["y"] + offset_y, prop["z"] + height)
-            self.scene.set_light(path)
+            self.light_paths.append(path)
             self.warm_lights.append((light, rgb, phase))
-        for name, pos, color in (
-            ("pendant", (8, 2.32, 2.39), (3.7, 1.86, 0.67)),
-            ("security", (0.5, 2, 2.51), (0.87, 0.025, 0.015)),
-            ("pantry", (18, 2.6, 2.39), (0.59, 0.69, 0.51)),
-        ):
+
+        exit_panel = base.floor.exit_panel
+        security = self.scene.attach_new_node(PointLight("security"))
+        security.set_pos(exit_panel.get_x() + 0.5, exit_panel.get_y(), 2.51)
+        security.node().set_attenuation((1, 0.4, 0.68))
+        self.light_paths.append(security)
+        self.warm_lights.append((security.node(), (0.87, 0.025, 0.015), 1.5))
+        for name, (x, y) in lamps.items():
+            pos = (x, y, 2.39)
+            color = (0.59, 0.69, 0.51) if name == "pantry" else (2.6, 1.28, 0.48)
             light = PointLight(name)
             light.set_attenuation((1, 0.4, 0.68))
             path = self.scene.attach_new_node(light)
             path.set_pos(*pos)
-            self.scene.set_light(path)
+            self.light_paths.append(path)
             self.warm_lights.append((light, color, len(self.warm_lights)))
+        self.nearest = set()
+        self.last_position = None
         self.elapsed = 0.0
         self.update(0, 0)
 
@@ -165,6 +175,17 @@ class Lighting:
             self.scene.clear_light(self.flashlight)
 
     def update(self, dt, motion):
+        pos = self.player.body.get_pos()
+        if self.last_position is None or (pos - self.last_position).length_squared() > 0.25:
+            self.last_position = pos
+            nearest = set(
+                sorted(self.light_paths, key=lambda n: (n.get_pos() - pos).length_squared())[:3]
+            )
+            for node in self.nearest - nearest:
+                self.scene.clear_light(node)
+            for node in nearest - self.nearest:
+                self.scene.set_light(node)
+            self.nearest = nearest
         self.elapsed += dt
         t = self.elapsed
         self.flashlight.set_hpr(sin(t * 7) * 1.6 * motion, -2 + sin(t * 13) * 0.9 * motion, 0)

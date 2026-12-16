@@ -22,6 +22,7 @@ def clear_view(bounds, start, end):
 
 class Routes:
     """Flood the reachable quarter-meter grid once per body size."""
+
     def __init__(self, collision, start, height, radius):
         self.links = {}
         pending = deque([start])
@@ -29,7 +30,7 @@ class Routes:
         while pending:
             x, y = point = pending.popleft()
             self.links[point] = []
-            for other in ((x+.25, y), (x-.25, y), (x, y+.25), (x, y-.25)):
+            for other in ((x + 0.25, y), (x - 0.25, y), (x, y + 0.25), (x, y - 0.25)):
                 if other not in tested:
                     tested[other] = not collision.blocked(*other, 0, height, radius)
                     if tested[other]:
@@ -37,9 +38,15 @@ class Routes:
                 if tested[other]:
                     self.links[point].append(other)
 
+    def nearest(self, point):
+        snapped = tuple(round(v * 4) / 4 for v in point)
+        if snapped in self.links:
+            return snapped
+        return min(self.links, key=lambda p: dist(p, point))
+
     def path(self, start, goal):
-        first = min(self.links, key=lambda p: dist(p, start))
-        last = min(self.links, key=lambda p: dist(p, goal))
+        first = self.nearest(start)
+        last = self.nearest(goal)
         parents = {first: None}
         pending = deque([first])
         while last not in parents:

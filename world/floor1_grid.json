@@ -32,11 +32,10 @@
   },
   "furniture_dimensions": {
     "hiding_table": {
-      "width": 2.6,
-      "depth": 1,
-      "minimum_clear_height": 1.0,
-      "clear_height": 1.05,
-      "top_height": 1.13
+      "width": 2.4,
+      "depth": 1.1,
+      "clear_height": 0.98,
+      "top_height": 1.15
     },
     "wardrobe": {
       "width": 1.2,
@@ -51,65 +50,204 @@
       "behavior": "patrols and hunts noise"
     },
     "gingerbread_henchman": {
-      "height": 0.90,
-      "radius": 0.30,
+      "height": 0.9,
+      "radius": 0.3,
       "behavior": "fast swarmer"
     }
   },
   "rooms": [
     {
       "id": "entry",
-      "name": "Entry Hall",
-      "x": 0,
+      "name": "Grand Entry Foyer",
+      "x": 8,
       "y": 0,
+      "width": 8,
+      "depth": 8,
+      "hall_tiles": [
+        [
+          8,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "gallery",
+      "name": "Main Gallery Corridor",
+      "x": 12,
+      "y": 8,
       "width": 4,
-      "depth": 4
+      "depth": 16,
+      "hall_tiles": [
+        [
+          12,
+          24
+        ],
+        [
+          12,
+          28
+        ],
+        [
+          12,
+          32
+        ],
+        [
+          16,
+          32
+        ],
+        [
+          16,
+          20
+        ],
+        [
+          20,
+          20
+        ],
+        [
+          24,
+          20
+        ],
+        [
+          16,
+          8
+        ],
+        [
+          20,
+          8
+        ]
+      ]
     },
     {
       "id": "dining",
-      "name": "Dining Room",
-      "x": 4,
-      "y": 0,
-      "width": 8,
-      "depth": 4
+      "name": "Grand Dining Hall",
+      "x": 0,
+      "y": 12,
+      "width": 12,
+      "depth": 8,
+      "hall_tiles": [
+        [
+          4,
+          20
+        ],
+        [
+          4,
+          24
+        ]
+      ]
     },
     {
       "id": "kitchen",
-      "name": "Kitchen / Oven Room",
-      "x": 12,
-      "y": 0,
-      "width": 4,
-      "depth": 4
+      "name": "Bakery & Kitchen",
+      "x": 0,
+      "y": 28,
+      "width": 8,
+      "depth": 8,
+      "hall_tiles": [
+        [
+          8,
+          32
+        ],
+        [
+          8,
+          36
+        ],
+        [
+          12,
+          36
+        ]
+      ]
     },
     {
       "id": "pantry",
-      "name": "Pantry / Breaker Room",
+      "name": "Cold Storage Pantry",
       "x": 16,
-      "y": 0,
-      "width": 4,
-      "depth": 4
+      "y": 36,
+      "width": 8,
+      "depth": 4,
+      "hall_tiles": [
+        [
+          24,
+          36
+        ],
+        [
+          28,
+          36
+        ],
+        [
+          28,
+          32
+        ],
+        [
+          28,
+          28
+        ]
+      ]
     },
     {
       "id": "parlor",
-      "name": "Parlor (Dead Tree Room)",
-      "x": 8,
+      "name": "Parlor & Hearth Room",
+      "x": 24,
       "y": 4,
       "width": 8,
-      "depth": 4
+      "depth": 8,
+      "hall_tiles": [
+        [
+          16,
+          4
+        ],
+        [
+          20,
+          4
+        ],
+        [
+          28,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "east",
+      "name": "Servants' East Corridor",
+      "x": 28,
+      "y": 16,
+      "width": 4,
+      "depth": 12,
+      "hall_tiles": []
     }
   ],
   "doorways": [
     {
-      "id": "front_exit",
+      "id": "exit_door",
       "connects": [
         "entry",
         "outside"
       ],
-      "x": 0,
+      "x": 8,
       "y": 2,
       "z": 1.2,
       "orientation": "north-south",
       "starts_locked": true
+    },
+    {
+      "id": "entry_parlor",
+      "connects": [
+        "entry",
+        "parlor"
+      ],
+      "x": 16,
+      "y": 6,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "entry_gallery",
+      "connects": [
+        "entry",
+        "gallery"
+      ],
+      "x": 14,
+      "y": 8,
+      "z": 1.2,
+      "orientation": "east-west"
     },
     {
       "id": "entry_dining",
@@ -117,8 +255,19 @@
         "entry",
         "dining"
       ],
-      "x": 4,
-      "y": 2,
+      "x": 10,
+      "y": 12,
+      "z": 1.2,
+      "orientation": "east-west"
+    },
+    {
+      "id": "gallery_dining",
+      "connects": [
+        "gallery",
+        "dining"
+      ],
+      "x": 12,
+      "y": 18,
       "z": 1.2,
       "orientation": "north-south"
     },
@@ -128,10 +277,10 @@
         "dining",
         "kitchen"
       ],
-      "x": 12,
-      "y": 2,
+      "x": 6,
+      "y": 28,
       "z": 1.2,
-      "orientation": "north-south"
+      "orientation": "east-west"
     },
     {
       "id": "kitchen_pantry",
@@ -140,31 +289,75 @@
         "pantry"
       ],
       "x": 16,
-      "y": 2,
+      "y": 38,
       "z": 1.2,
       "orientation": "north-south"
     },
     {
-      "id": "dining_parlor",
+      "id": "kitchen_gallery",
       "connects": [
-        "dining",
-        "parlor"
+        "kitchen",
+        "gallery"
       ],
-      "x": 10,
-      "y": 4,
+      "x": 12,
+      "y": 34,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "gallery_pantry",
+      "connects": [
+        "gallery",
+        "pantry"
+      ],
+      "x": 18,
+      "y": 36,
       "z": 1.2,
       "orientation": "east-west"
     },
     {
-      "id": "kitchen_parlor",
+      "id": "pantry_east",
       "connects": [
-        "kitchen",
-        "parlor"
+        "pantry",
+        "east"
       ],
-      "x": 14,
-      "y": 4,
+      "x": 30,
+      "y": 28,
       "z": 1.2,
       "orientation": "east-west"
+    },
+    {
+      "id": "east_gallery",
+      "connects": [
+        "east",
+        "gallery"
+      ],
+      "x": 28,
+      "y": 22,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "east_parlor",
+      "connects": [
+        "east",
+        "parlor"
+      ],
+      "x": 30,
+      "y": 16,
+      "z": 1.2,
+      "orientation": "east-west"
+    },
+    {
+      "id": "gallery_parlor",
+      "connects": [
+        "gallery",
+        "parlor"
+      ],
+      "x": 24,
+      "y": 10,
+      "z": 1.2,
+      "orientation": "north-south"
     }
   ],
   "hide_zones": [
@@ -172,48 +365,35 @@
       "id": "H1",
       "room": "dining",
       "type": "hiding_table",
-      "x": 6.7,
-      "y": 1.88,
+      "x": 4,
+      "y": 14.75,
       "z": 0,
-      "access_facing": "north",
-      "usable_width": 2,
-      "usable_depth": 0.8
+      "access_facing": "south"
     },
     {
       "id": "H2",
       "room": "dining",
       "type": "hiding_table",
-      "x": 9.3,
-      "y": 1.88,
+      "x": 8,
+      "y": 17.25,
       "z": 0,
-      "access_facing": "north",
-      "usable_width": 2,
-      "usable_depth": 0.8
+      "access_facing": "south"
     },
     {
       "id": "H3",
-      "room": "kitchen",
-      "type": "wardrobe",
-      "x": 13,
-      "y": 0.75,
+      "room": "parlor",
+      "type": "hiding_table",
+      "x": 28,
+      "y": 8,
       "z": 0,
-      "access_facing": "north"
+      "access_facing": "south"
     },
     {
       "id": "H4",
       "room": "pantry",
       "type": "wardrobe",
-      "x": 18,
-      "y": 0.75,
-      "z": 0,
-      "access_facing": "north"
-    },
-    {
-      "id": "H5",
-      "room": "parlor",
-      "type": "wardrobe",
-      "x": 9.15,
-      "y": 7.35,
+      "x": 22,
+      "y": 39.25,
       "z": 0,
       "access_facing": "south"
     }
@@ -223,91 +403,274 @@
       "id": "T1",
       "room": "kitchen",
       "name": "Oven task",
-      "x": 15.25,
-      "y": 1.3,
+      "x": 3,
+      "y": 29.75,
       "z": 0
     },
     {
       "id": "T2",
       "room": "pantry",
       "name": "Fuse Breaker",
-      "x": 19.25,
-      "y": 3.1,
+      "x": 20,
+      "y": 39,
       "z": 0
     },
     {
       "id": "T3",
       "room": "parlor",
       "name": "Christmas tree task",
-      "x": 11.8,
-      "y": 6.1,
+      "x": 26,
+      "y": 10,
       "z": 0
     }
   ],
   "props": [
     {
       "id": "oven",
-      "room": "kitchen",
-      "x": 15.25,
-      "y": 0.65,
-      "z": 0,
       "width": 0.9,
-      "depth": 0.8
+      "depth": 0.8,
+      "height": 1.04,
+      "x": 3,
+      "y": 28.65,
+      "z": 0
+    },
+    {
+      "id": "fuse_breaker",
+      "width": 0.75,
+      "depth": 0.27,
+      "height": 1.05,
+      "x": 20,
+      "y": 39.7,
+      "z": 0
     },
     {
       "id": "christmas_tree",
-      "room": "parlor",
-      "x": 11.8,
-      "y": 7.2,
-      "z": 0,
-      "footprint_radius": 0.55,
-      "lights": "flickering"
+      "width": 0.65,
+      "depth": 0.65,
+      "height": 2.56,
+      "x": 26,
+      "y": 11.2,
+      "z": 0
+    },
+    {
+      "id": "counter",
+      "width": 0.8,
+      "depth": 3,
+      "height": 1,
+      "x": 1,
+      "y": 32,
+      "z": 0
+    },
+    {
+      "id": "counter",
+      "width": 0.8,
+      "depth": 2,
+      "height": 1,
+      "x": 7,
+      "y": 31,
+      "z": 0
+    },
+    {
+      "id": "shelf",
+      "width": 2,
+      "depth": 0.5,
+      "height": 1.9,
+      "x": 22,
+      "y": 36.6,
+      "z": 0
+    },
+    {
+      "id": "hearth",
+      "width": 0.7,
+      "depth": 2,
+      "height": 1.7,
+      "x": 31.45,
+      "y": 8,
+      "z": 0
     }
   ],
   "player_spawn": {
     "room": "entry",
-    "x": 2.6,
-    "y": 2,
-    "z": 0,
-    "facing": "east"
+    "facing": "north",
+    "x": 14,
+    "y": 5,
+    "z": 0
   },
   "patrol_enemy": "the_yob",
   "patrol_closed": true,
   "patrol_waypoints": [
     {
-      "x": 10,
-      "y": 3,
+      "x": 30,
+      "y": 18,
       "z": 0
     },
     {
-      "x": 12,
-      "y": 2,
+      "x": 30,
+      "y": 26,
       "z": 0
     },
     {
-      "x": 14,
-      "y": 2,
-      "z": 0
-    },
-    {
-      "x": 14,
-      "y": 4,
+      "x": 26,
+      "y": 38,
       "z": 0
     },
     {
       "x": 14,
-      "y": 6,
+      "y": 38,
+      "z": 0
+    },
+    {
+      "x": 4,
+      "y": 32,
+      "z": 0
+    },
+    {
+      "x": 6,
+      "y": 18,
       "z": 0
     },
     {
       "x": 10,
-      "y": 6,
+      "y": 14,
       "z": 0
     },
     {
-      "x": 10,
-      "y": 4,
+      "x": 14,
+      "y": 10,
+      "z": 0
+    },
+    {
+      "x": 14,
+      "y": 22,
+      "z": 0
+    },
+    {
+      "x": 26,
+      "y": 22,
       "z": 0
     }
-  ]
+  ],
+  "grid_size": [
+    8,
+    10
+  ],
+  "yob_spawn": {
+    "x": 30,
+    "y": 18,
+    "z": 0
+  },
+  "gingerbread_spawns": [
+    {
+      "x": 6,
+      "y": 22,
+      "z": 0
+    },
+    {
+      "x": 30,
+      "y": 26,
+      "z": 0
+    }
+  ],
+  "gingerbread_patrols": [
+    [
+      4,
+      3,
+      8,
+      5
+    ],
+    [
+      9,
+      7,
+      0,
+      1,
+      2
+    ]
+  ],
+  "ornaments": [
+    [
+      14.7,
+      5.45,
+      1.49
+    ],
+    [
+      2,
+      16,
+      0.097
+    ],
+    [
+      6,
+      34,
+      0.097
+    ],
+    [
+      29,
+      9,
+      0.097
+    ]
+  ],
+  "wire_kits": [
+    [
+      10,
+      6,
+      0.01
+    ],
+    [
+      14,
+      24,
+      0.01
+    ],
+    [
+      30,
+      20,
+      0.01
+    ]
+  ],
+  "hazards": [
+    [
+      14,
+      12
+    ],
+    [
+      14,
+      19
+    ],
+    [
+      30,
+      23
+    ],
+    [
+      6,
+      26
+    ]
+  ],
+  "lights": {
+    "entry": [
+      12,
+      4
+    ],
+    "gallery": [
+      14,
+      16
+    ],
+    "pendant": [
+      6,
+      16
+    ],
+    "bakery": [
+      4,
+      32
+    ],
+    "pantry": [
+      20,
+      38
+    ],
+    "parlor": [
+      28,
+      8
+    ],
+    "east": [
+      30,
+      22
+    ]
+  }
 }

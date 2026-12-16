@@ -1,29 +1,25 @@
+from panda3d.core import Point3
+
+
 class Hiding:
-    def __init__(self, spec):
+    def __init__(self, root):
+        self.root = root
         self.zones = []
-        for zone in spec["hide_zones"]:
-            furniture = spec["furniture_dimensions"][zone["type"]]
-            self.zones.append(
-                (
-                    zone["x"],
-                    zone["y"],
-                    zone["z"],
-                    zone.get("usable_width", furniture["width"]) / 2,
-                    zone.get("usable_depth", furniture["depth"]) / 2,
-                )
-            )
+
+    def add(self, anchor, kind, size):
+        inset = 0.06 if kind == "wardrobe" else 0
+        self.zones.append((anchor, size["width"] / 2 - inset, size["depth"] / 2 - inset))
 
     def zone_at(self, position):
-        x, y, z = position
-        for index, (cx, cy, cz, width, depth) in enumerate(self.zones):
-            if abs(x - cx) <= width and abs(y - cy) <= depth and abs(z - cz) < 0.05:
+        point = Point3(*position)
+        for index, (anchor, width, depth) in enumerate(self.zones):
+            x, y, z = anchor.get_relative_point(self.root, point)
+            if abs(x) <= width and abs(y) <= depth and abs(z) < 0.05:
                 return index
         return None
 
     def is_hidden(self, position, *, crouched, flashlight_on):
-        if not crouched or flashlight_on:
-            return False
-        return self.zone_at(position) is not None
+        return crouched and not flashlight_on and self.zone_at(position) is not None
 
 
 class Noise:

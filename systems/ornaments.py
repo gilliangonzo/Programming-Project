@@ -22,14 +22,7 @@ class Ornaments:
             oval(template, (-0.054, 0.054, 0.05), (0.012,) * 3, shine)
             template.flatten_strong()
         self.items = []
-        # Hang the first bauble just inside the player's opening sightline.
-        for pos in (
-            (3.51, 2.55, 1.49),
-            (6.19, 2.12, 1.226),
-            (9.82, 2.12, 1.226),
-            (17.1, 3.27, 0.097),
-            (13.55, 6.91, 0.097),
-        ):
+        for pos in floor.spec["ornaments"]:
             item = template.copy_to(floor.root)
             item.set_pos(*pos)
             self.items.append(item)

@@ -16,6 +16,9 @@ DOWNLOADS = {
     "door_slam": "mixkit-door-hard-shut-196.wav",
     "door_break": "mixkit-slamming-a-door-194.wav",
     "ornament_shatter": "mixkit-glass-break-with-hammer-thud*.wav",
+    "slide_scrape": "sfxmint-chair-scrape-07.wav",
+    "yob_step": "sfxmint-footsteps-single-21.wav",
+    "jumpscare": "sfxmint-horror-stinger-74.wav",
 }
 
 # Target loudest 100 ms RMS in dBFS before listener distance and master volume.
@@ -28,6 +31,9 @@ LEVEL = {
     "door_slam": -17,
     "door_break": -15,
     "ornament_shatter": -19,
+    "slide_scrape": -23,
+    "yob_step": -17,
+    "jumpscare": -12,
 }
 
 
@@ -112,14 +118,20 @@ def prepare(name, source):
 GAIN = {
     "ambience_drone": 0.26,
     "footstep_wood": 0.42,
+    "gingerbread_step": 0.35,
     "heartbeat": 0.48,
     "door_creak": 0.23,
+    "house_creak": 0.18,
     "exit_alarm": 0.48,
     "flashlight_click": 0.37,
     "task_tick": 0.54,
     "jumpscare": 0.79,
 }
-STEPS = {"footstep_wood", "yob_step", "gingerbread_step"}
+STEP_PITCH = {
+    "footstep_wood": (0.91, 1.1),
+    "yob_step": (0.91, 1.1),
+    "gingerbread_step": (0.92, 1.08),
+}
 
 
 DRIVER_ERRORS = (AttributeError, OSError, TypeError, RuntimeError, AssertionError, ValueError)
@@ -181,8 +193,8 @@ class Audio:
                     self.sounds[key] = self.base.loader.load_sfx(filename)
             sound = self.sounds[key]
             sound.set_loop(loop)
-            if name in STEPS:
-                sound.set_play_rate(uniform(0.91, 1.1))
+            if name in STEP_PITCH:
+                sound.set_play_rate(uniform(*STEP_PITCH[name]))
             self.mix(name, source, sound)
             sound.play()
         except DRIVER_ERRORS as error:

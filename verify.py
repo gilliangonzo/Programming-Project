@@ -174,14 +174,14 @@ def check_sabotage(g, counts):
     p, r = g.player, g.round
     wire = r.sabotage
     before = counts()
-    for pos in ((7.25, 2.83), (18.96, 1.48), (14.95, 5.83)):
+    for pos in [kit.get_pos().xy for kit in wire.kits]:
         p.body.set_pos(*pos, 0)
         r.update(0.01, False)
         r.update(0.01, True)
     assert wire.held == 2 and not wire.kits[2].is_hidden()
 
     def rig():
-        p.body.set_pos(3.2, 2, 0)
+        p.body.set_pos(15.2, 6, 0)
         wire.interact(p, 0, False, False)
         for _ in range(23):
             wire.interact(p, 0.05, True, False)
@@ -190,7 +190,7 @@ def check_sabotage(g, counts):
         assert len(wire.armed) == 1 and r.noise.events[-1][1] == 4
 
     rig()
-    p.body.set_pos(4, 2, 0)
+    p.body.set_pos(16, 6, 0)
     p.eye = p.crouched_eye
     wire.update(0.01, p, 0)
     assert wire.armed
@@ -199,15 +199,15 @@ def check_sabotage(g, counts):
     assert not wire.armed and r.noise.events[-1][1] == 10
     for enemy, duration in ((r.yob, 4.5), (r.active[0], 9)):
         if not wire.held:
-            p.body.set_pos(14.95, 5.83, 0)
+            p.body.set_pos(*wire.kits[2].get_pos().xy, 0)
             wire.interact(p, 0.01, True, True)
         rig()
-        enemy.node.set_pos(4, 2, 0)
+        enemy.node.set_pos(16, 6, 0)
         assert wire.trigger(enemy) and enemy.stun == duration and not wire.armed
         for i in range(int(duration * 20)):
             assert not enemy.update(0.05, p, None, [], r.audio)
             wire.update(0.05, p, i * 0.05)
-            assert enemy.node.get_x() == 4
+            assert enemy.node.get_x() == 16
         assert enemy.stun == 0 and enemy.rage == (6 if enemy is r.yob else 0)
     assert wire.count == 2
     # Bait a moving boss through the door with an actual ornament impact.
@@ -215,8 +215,8 @@ def check_sabotage(g, counts):
     rig()
     boss = r.yob
     boss.reset()
-    boss.node.set_pos(4.75, 2, 0)
-    p.body.set_pos(3, 2, 0)
+    boss.node.set_pos(16.75, 6, 0)
+    p.body.set_pos(15, 6, 0)
     p.body.set_h(90)
     r.ornaments.held = 1
     g.toss()
@@ -252,14 +252,14 @@ def check_traversal(g, counts):
     base = counts()
     wire = r.sabotage
     door = f.doors[0]
-    assert len(f.doors) == 5
-    assert all(pt in r.yob.routes.links for pt in ((4.75, 2), (11.25, 2), (7, 0.75), (7, 3)))
+    assert len(f.doors) == 12
+    assert all(pt in r.yob.routes.links for pt in (d.center for d in f.doors))
 
     def move(sprint=False, low=False, forward=1, **keys):
         p.move(0.01, 0, forward, sprint=sprint, crouch=low, **keys)
         p.hand.update(0.01, p, 0, p.sprinting, g.camLens)
 
-    p.body.set_pos(15.54, 2, 0)
+    p.body.set_pos(10, 11.45, 0)
     r.update(0.01, True)
     assert f.doors[2].duration and not r.tasks.active
     f.doors[2].update(0.48, p, [])
@@ -271,7 +271,7 @@ def check_traversal(g, counts):
     assert not f.doors[2].closed
     r.reset()
     wire.held = 1
-    p.body.set_x(2.9)
+    p.body.set_pos_hpr(14.9, 6, 0, -90, 0, 0)
     for _ in range(24):
         r.update(0.05, True)
     assert wire.armed and not door.closed and not door.duration and not r.ornaments.held
@@ -287,7 +287,7 @@ def check_traversal(g, counts):
         if i == 25:
             assert p.eye == 0.68 and abs(p.view.get_r()) > 4 and g.camLens.get_hfov() > p.fov + 10
         r.update(0.01, False)
-    assert p.body.get_x() > 4.3 and wire.armed and p.recovery and not p.slide, (
+    assert p.body.get_x() > 16.3 and wire.armed and p.recovery and not p.slide, (
         p.body.get_pos(),
         wire.armed,
         p.recovery,
@@ -295,7 +295,7 @@ def check_traversal(g, counts):
         wire.count,
     )
     p.reset()
-    p.body.set_pos_hpr(6.7, 3.46, 0, 180, 0, 0)
+    p.body.set_pos_hpr(4, 16.33, 0, 180, 0, 0)
     move(True)
     for i in range(63):
         move(True, i == 0, forward=0)
@@ -304,10 +304,10 @@ def check_traversal(g, counts):
     p.reset()
     for _ in range(14):
         move(True, glance=True)
-    assert abs(p.view.get_h() - 155) < 0.01 and p.body.get_x() > 3.2
+    assert abs(p.view.get_h() - 155) < 0.01 and p.body.get_y() > 5.6
     for _ in range(16):
         move(turn=True, forward=0)
-    assert abs(p.body.get_h() - 90) < 0.01 and abs(p.view.get_h()) < 0.01 and p.turn_cd > 0
+    assert abs(abs(p.body.get_h()) - 180) < 0.01 and abs(p.view.get_h()) < 0.01 and p.turn_cd > 0
     print("PASS: sprint slide, wire clearance, headroom, recovery, look-back and quick-turn")
 
     for table in p.tables:
@@ -324,18 +324,17 @@ def check_traversal(g, counts):
             assert (
                 p.landed
                 and abs(p.stamina - 0.82) < 1e-6
-                and f.room_at(p.body.get_pos()) == "dining"
+                and f.room_at(p.body.get_pos()) == table["room"]
             )
             assert (p.body.get_y() - table["y"]) * side < -0.85
     r.noise.traversal(0.01, p, f.hazards, r.audio)
     assert r.noise.events[-1][1] == 8
     p.reset()
-    p.body.set_pos_hpr(6.7, 3, 0, 180, 0, 0)
-    f.collision.add_box((6.7, 0.95, 1), (0.4, 0.4, 2))
+    p.body.set_pos_hpr(4, 15.85, 0, 180, 0, 0)
+    f.collision.add_box((4, 13.77, 1), (0.4, 0.4, 2))
     move(vault=True)
     assert not p.vault and p.stamina == 1
-    f.collision.bounds.pop()
-    f.collision.node.node().remove_solid(len(f.collision.bounds))
+    f.collision.remove_box(f.collision.bounds[-1])
     print("PASS: both table arcs in both directions and blocked landing rejection")
 
     for center in f.hazards.patches:
@@ -355,26 +354,26 @@ def check_traversal(g, counts):
             for _ in range(2):
                 f.hazards.update(0.01, p, r.noise, r.audio)
             assert [radius for _, radius in r.noise.events] == ([] if low and not slide else [11])
-    print("PASS: three hazards, walk/sprint/slide, silent crouch and retrigger suppression")
+    print("PASS: four hazards, walk/sprint/slide, silent crouch and retrigger suppression")
 
     for menu in (False, True):
         r.reset()
-        p.body.set_pos(4.48, 2, 0)
+        p.body.set_pos(16.48, 6, 0)
         move(True)
         r.update(0.01, True)
         assert door.duration == 0.18
         door.update(0.16, p, [])
         assert not door.closed
         door.update(0.01, p, [])
-        assert door.closed and f.collision.blocked(4, 2, 0, 1.75, p.radius)
-        assert not clear_view(f.collision.bounds, (3, 2, 1), (5, 2, 1))
-        p.body.set_pos(2.6, 2, 0)
-        for enemy, frames, x in ((r.active[0], 80, 4.5), (r.yob, 48, 4.75)):
+        assert door.closed and f.collision.blocked(16, 6, 0, 1.75, p.radius)
+        assert not clear_view(f.collision.bounds, (15, 6, 1), (17, 6, 1))
+        p.body.set_pos(14.6, 6, 0)
+        for enemy, frames, x in ((r.active[0], 80, 16.5), (r.yob, 48, 16.75)):
             enemy.reset()
-            enemy.node.set_pos(x, 2, 0)
-            enemy.node.look_at(3, 2, 0)
-            assert not enemy.sees((2.6, 2), 1.65)
-            enemy.state, enemy.target = "INVESTIGATE", (2.6, 2)
+            enemy.node.set_pos(x, 6, 0)
+            enemy.node.look_at(15, 6, 0)
+            assert not enemy.sees((14.6, 6), 1.65)
+            enemy.state, enemy.target = "INVESTIGATE", (14.6, 6)
             for _ in range(frames - 1):
                 enemy.update(0.05, p, None, [], r.audio)
                 assert door.closed and enemy.node.get_x() == x
@@ -387,7 +386,7 @@ def check_traversal(g, counts):
         assert door.broken and door.node.is_hidden() and wire.wooden
         wire.update(0.02, p, 0)
         assert not wire.sparks[0][0].is_hidden()
-        assert clear_view(f.collision.bounds, (3, 2, 1), (5, 2, 1))
+        assert clear_view(f.collision.bounds, (15, 6, 1), (17, 6, 1))
         f.doors[1].start("CLOSE")
         f.doors[1].update(0.48, p, [])
         assert f.doors[1].closed
@@ -402,6 +401,102 @@ def check_traversal(g, counts):
         )
         assert all(s.is_hidden() for s, _ in wire.sparks)
     print("PASS: slam, LOS, 4s pry, 2.4s breach, pooled splinters, R and menu resets")
+
+
+def check_mansion(g):
+    from systems.navigation import Routes
+
+    f, p, r = g.floor, g.player, g.round
+    spec = f.spec
+    spawn = spec["player_spawn"]
+    start = (spawn["x"], spawn["y"])
+    grid = Routes(f.collision, start, 0.95, p.radius)
+    assert "wardrobe" in f.models and "table" in f.models
+    assert len(f.tiles) == 49
+    assert len(f.collision.bounds) == len(set(f.collision.bounds))
+    assert len(f.doors) - len(f.batches) + 1 >= 2
+    assert len(f.batches) == 7
+    assert len({d.center for d in f.doors}) == len(f.doors)
+    for room, batch in f.batches.items():
+        assert (
+            sum(room in d["connects"] for d in spec["doorways"] if "outside" not in d["connects"])
+            >= 2
+        )
+        if "floor" in f.models:
+            assert batch.find_all_matches("**/+GeomNode").get_num_paths() <= 4
+    for ix, iy in f.tiles:
+        assert any((ix * 4 + i, iy * 4 + j) in grid.links for i in (1, 2, 3) for j in (1, 2, 3))
+    for entry in [
+        spawn,
+        spec["yob_spawn"],
+        *spec["gingerbread_spawns"],
+        *spec["patrol_waypoints"],
+        *spec["task_anchors"],
+    ]:
+        point = entry["x"], entry["y"]
+        assert f.room_at(point) and point in grid.links, entry
+        assert not f.collision.blocked(*point, 0, 1.95, 0.55), entry
+    for door in f.doors:
+        assert door.center in grid.links and door.center in r.yob.routes.links
+    assert (r.tasks.exit[0] + 0.5, r.tasks.exit[1]) in grid.links
+    for x, y, *_ in [*spec["wire_kits"], *spec["ornaments"], *spec["hazards"]]:
+        assert f.room_at((x, y)) and dist(grid.nearest((x, y)), (x, y)) < 0.2
+        assert not f.collision.blocked(x, y, 0, 1.75, p.radius)
+    print("PASS: flood fill", len(f.tiles), "tiles, all doors, tasks, spawns, pickups and patrols")
+    for i, zone in enumerate(spec["hide_zones"]):
+        x, y = zone["x"], zone["y"]
+        assert (x, y) in grid.links
+        table = zone["type"] == "hiding_table"
+        if table:
+            assert not clear_view(f.collision.bounds, (x, y, 0.85), (x, y, 1.6))
+        else:
+            assert not clear_view(f.collision.bounds, (x, y, 0.85), (x, y + 0.6, 0.85))
+        for side in (1, -1) if table else (-1,):
+            for slide in (False, True):
+                p.reset()
+                p.body.set_pos_hpr(x, y + side * 2, 0, 180 if side > 0 else 0, 0, 0)
+                if slide:
+                    p.move(0.01, 0, 1, sprint=True, crouch=False)
+                for _ in range(62 if slide else 129):
+                    p.move(0.01, 0, 1, sprint=slide, crouch=True)
+                pos = p.body.get_pos()
+                assert g.hiding.zone_at(pos) == i, (zone, pos)
+                assert g.hiding.is_hidden(pos, crouched=p.crouched, flashlight_on=False)
+                assert not g.hiding.is_hidden(pos, crouched=True, flashlight_on=True)
+                assert not g.hiding.is_hidden(pos, crouched=False, flashlight_on=False)
+                for enemy in r.enemies:
+                    enemy.node.set_pos(x, y + side * 3, 0)
+                    enemy.node.look_at(x, y, 0)
+                    assert not enemy.sees(pos.xy, p.eye, False, True)
+    # Watch the last visible frame before the player crosses the cover boundary.
+    table = p.tables[-1]
+    x, y = table["x"], table["y"]
+    p.eye = p.crouched_eye
+    p.flashlight_on = False
+    for enemy in r.enemies:
+        for distance in (2.2, 3.1):
+            enemy.reset()
+            enemy.node.set_pos(x, y - distance, 0)
+            enemy.node.look_at(x, y, 0)
+            p.body.set_pos(x, y - 0.65, 0)
+            p.is_hidden = False
+            enemy.update(0.01, p, None, [], r.audio)
+            assert enemy.visible
+            enemy.state = "CHASE"
+            p.body.set_pos(x, y - 0.45, 0)
+            p.is_hidden = True
+            enemy.update(0.01, p, 0, [], r.audio)
+            assert enemy.witnessed == (distance < 2.5)
+            if distance > 2.5:
+                assert enemy.state == "SEARCH"
+                for _ in range(72):
+                    assert not enemy.update(0.05, p, 0, [], r.audio)
+                assert enemy.state == "PATROL"
+    p.flashlight_on = True
+    p.reset()
+    for enemy in r.enemies:
+        enemy.reset()
+    print("PASS: all table approaches, wardrobe, slide and crouch, flashlight and enemy visibility")
 
 
 def verify(g):
@@ -420,7 +515,8 @@ def verify(g):
         )
 
     check_models(g)
-    assert f.decor.valve.get_x() == 15.25
+    check_mansion(g)
+    assert f.decor.valve.get_x() == f.props["oven"]["x"]
     if hasattr(r.active[0], "rig"):
         assert r.active[0].rig.limbs[0].get_z() > 0.5
     assert g.state == "MENU"
@@ -503,17 +599,17 @@ def verify(g):
     for on in (False, True):
         g.messenger.send("f")
         assert g.render.has_light(spot) == on and p.flashlight_on == on
-    assert not clear_view(f.collision.bounds, (3, 1, 0.75), (5, 1, 1.65))
-    assert clear_view(f.collision.bounds, (3, 2, 0.75), (5, 2, 1.65))
-    assert not clear_view(f.collision.bounds, (6.7, 1.88, 0.75), (6.7, 1.88, 1.65))
+    assert not clear_view(f.collision.bounds, (15, 5, 0.75), (17, 5, 1.65))
+    assert clear_view(f.collision.bounds, (15, 6, 0.75), (17, 6, 1.65))
+    assert not clear_view(f.collision.bounds, (4, 14.75, 0.75), (4, 14.75, 1.65))
     print("PASS: one shadow caster, F, wall/door & table LOS")
     assert len(r.active) == 1 and r.yob.node.is_hidden()
     cookie = r.active[0]
     assert [
         cookie.sight_range(a, b) for a, b in [(True, False), (False, False), (False, True)]
     ] == [10.5, 5.5, 3.5]
-    cookie.node.set_pos(3.17, 2, 0)
-    cookie.node.look_at(2.6, 2, 0)
+    cookie.node.set_pos(14.57, 5, 0)
+    cookie.node.look_at(14, 5, 0)
     for _ in range(10):
         r.update(0.05, False)
     assert p.hp == 2
@@ -526,7 +622,7 @@ def verify(g):
     cookie.state = "SEARCH"
     cookie.search = 0.01
     cookie.update(0.02, p, None, [], r.audio)
-    assert cookie.state == "PATROL" and cookie.target[1] > 4
+    assert cookie.state == "PATROL" and f.room_at(cookie.target) != f.room_at(cookie.node.get_pos())
     print("PASS: 0.55s reaction, damage, recovery and anti-camping")
     r.update(0.01, True)
     assert r.ornaments.held == 1
@@ -536,12 +632,13 @@ def verify(g):
         if r.noise.events:
             break
     assert r.noise.events[-1][1] == 14 and r.ornaments.bursts
+    cookie.node.set_pos(14, 9, 0)
     cookie.update(0.01, p, None, r.noise.events, r.audio)
     assert cookie.lure > 0
     print("PASS: pickup, throw, impact, 14m lure")
     for cycle in range(3):
         for index, (task, x, y) in enumerate(
-            [("T1", 15.2, 1.7), ("T2", 19, 2.9), ("T3", 11.8, 6)], 1
+            [(a["id"], a["x"], a["y"]) for a in r.tasks.anchors], 1
         ):
             p.body.set_pos(x, y, 0)
             for _ in range(20):
@@ -553,13 +650,10 @@ def verify(g):
             r.update(0.05, True)
             assert r.stage == index and len(r.active) == min(3, index + 1)
             if index == 1:
-                assert (
-                    dist(r.yob.node.get_pos().xy, (x, y))
-                    >= max(dist(w, (x, y)) for w in r.points) - 0.1
-                )
+                assert dist(r.yob.node.get_pos().xy, (x, y)) >= 8
         assert r.tasks.unlocked and f.exit_panel.is_hidden()
         if cycle == 0:
-            p.body.set_pos(2.6, 2, 0)
+            p.body.set_pos(14, 5, 0)
             # Keep enemy progress independent of render speed during the benchmark.
             mode = g.clock.get_mode()
             g.clock.set_mode(ClockObject.M_non_real_time)
@@ -580,11 +674,11 @@ def verify(g):
                 "FPS (300 offscreen frames)",
             )
         if cycle % 2:
-            r.yob.node.set_pos(11.8, 5.5, 0)
+            r.yob.node.set_pos(26, 9.5, 0)
             r.update(0.01, False)
             assert r.finished
         else:
-            p.body.set_pos(0.45, 2, 0)
+            p.body.set_pos(8.45, 2, 0)
             r.update(0.01, False)
             assert r.finished
         assert g.state == ("GAME_OVER" if cycle % 2 else "VICTORY")

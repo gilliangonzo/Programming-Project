@@ -25,6 +25,7 @@ DURATIONS = {
     "door_break": 0.95,
     "glass_crunch": 0.46,
     "door_creak": 0.48,
+    "house_creak": 1.65,
 }
 
 
@@ -64,7 +65,15 @@ def synth(name):
             6
         ) + 0.095 * np.tanh(bell(1583) + bell(1670)) * env(4, 0.084)
     elif name == "gingerbread_step":
-        s = (noise + 0.8 * tone(725)) * env(59) + (noise + tone(932)) * env(62, 0.094)
+        body = 0.7 * tone(195 - 75 * t) + 0.3 * tone(285 - 95 * t)
+        body_envelope = (1 - np.exp(-t / 0.014)) * np.exp(-t / 0.058)
+        frequencies = np.fft.rfftfreq(len(t), 1 / RATE)
+        band = np.clip((frequencies - 400) / 100, 0, 1)
+        band *= np.clip((900 - frequencies) / 130, 0, 1)
+        squish = np.fft.irfft(np.fft.rfft(noise) * band, n=len(t))
+        u = np.maximum(t - 0.024, 0)
+        squish_envelope = (1 - np.exp(-u / 0.01)) * np.exp(-u / 0.031)
+        s = body * body_envelope + 0.85 * squish * squish_envelope
     elif name == "ornament_shatter":
         s = np.diff(noise, prepend=0) * env(22)
         for _ in range(29):
@@ -86,6 +95,12 @@ def synth(name):
         s = noise * 0.16 * env(18) + (tone(87) + 0.46 * tone(159)) * env(13, 0.036)
     elif name == "door_creak":
         s = (0.23 * bell(315 + 54 * t + 3 * tone(7)) + 0.04 * noise) * env(4)
+    elif name == "house_creak":
+        grain = np.convolve(noise, np.ones(32) / 32, mode="same")
+        strain = 0.32 * tone(112 + 19 * t) + 0.16 * tone(187 - 30 * t)
+        s = (strain + grain * (0.4 + 0.25 * tone(21))) * (
+            env(5, 0.12) + 0.65 * env(7, 0.55) + 0.33 * env(9, 0.93)
+        )
     elif name in ("door_slam", "door_break"):
         s = (tone(76) + 0.64 * tone(143) + noise * 0.38) * env(12) + tone(206) * env(23, 0.039)
         if name == "door_break":
@@ -135,7 +150,8 @@ def library(directory):
         if custom:
             yield name, custom
             continue
-        path = cache / (name + ".wav")
+        filename = "gingerbread_step-v2.wav" if name == "gingerbread_step" else name + ".wav"
+        path = cache / filename
         if not path.exists():
             samples = synth(name)
             with wave.open(str(path), "wb") as wav:

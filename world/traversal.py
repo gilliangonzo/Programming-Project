@@ -53,9 +53,7 @@ class Hinge:
         if value:
             self.collision.add_box(self.box.center, self.box.size)
         else:
-            index = self.collision.bounds.index(self.box)
-            self.collision.node.node().remove_solid(index)
-            self.collision.bounds.pop(index)
+            self.collision.remove_box(self.box)
         self.closed = value
 
     def reset(self):
@@ -123,15 +121,14 @@ class Hinge:
 
 
 class Hazards:
-    patches = ((4.72, 2.1), (10, 3.22), (14, 4.9))
-
     def __init__(self, floor):
+        self.patches = [tuple(p) for p in floor.spec["hazards"]]
         root = floor.visuals.attach_new_node("shattered baubles")
         glint = surface(
             "Silver edge", (0.76, 0.87, 0.95), 0.15, metallic=0.8, emission=(0.4, 0.54, 0.58)
         )
         for j, (x, y) in enumerate(self.patches):
-            if j == 1:
+            if j % 2:
                 # Two uneven halves leave a dark, widening split between the boards.
                 for side in (-1, 1):
                     plank = box_mesh(

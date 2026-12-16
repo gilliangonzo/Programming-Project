@@ -7,6 +7,7 @@ from panda3d.core import BitMask32, NodePath
 
 from graphics.geometry import box_mesh
 from graphics.textures import surfaces
+from systems.stealth import Hiding
 from world.collision import CollisionWorld
 from world.dressing import Dressing
 from world.model_fit import fit_module
@@ -46,10 +47,15 @@ class Floor:
         self.models = {}
         for module, filename in MODULES.items():
             path = model_dir / filename
+            if module == "wardrobe" and (model_dir / "gift_wardrobe.glb").is_file():
+                path = model_dir / "gift_wardrobe.glb"
             if path.is_file():
                 try:
                     model = NodePath(gltf.load_model(str(path)))
-                    if module in ("floor", "wall", "doorway", "table"):
+                    if (
+                        module in ("floor", "wall", "doorway", "table")
+                        or path.name == "gift_wardrobe.glb"
+                    ):
                         model = fit_module(model, module, self.spec)
                     elif model.get_tight_bounds() is None:
                         raise ValueError("model has no geometry")
@@ -61,10 +67,9 @@ class Floor:
                     )
         self.floor_z = self.spec["coordinate_system"]["floor_z"]
         self.decor = Dressing(self)
-        self.rooms = [
-            (r["x"], r["y"], r["x"] + r["width"], r["y"] + r["depth"], r["id"])
-            for r in self.spec["rooms"]
-        ]
+        self.hiding = Hiding(self.root)
+        self.props = {p["id"]: p for p in self.spec["props"]}
+        self.batches = {r["id"]: self.root.attach_new_node(r["id"]) for r in self.spec["rooms"]}
         self.build_architecture()
         self.build_furniture()
         self.decor.rooms()
@@ -75,11 +80,14 @@ class Floor:
         self.visuals.flatten_strong()
         self.visuals.set_collide_mask(BitMask32.all_off())
 
+        for batch in self.batches.values():
+            batch.clear_model_nodes()
+            batch.flatten_strong()
+            batch.set_collide_mask(BitMask32.all_off())
+
     def room_at(self, p):
-        return next(
-            (name for x, y, right, top, name in self.rooms if x < p[0] < right and y < p[1] < top),
-            None,
-        )
+        tile = self.spec["tile_size"]
+        return self.tiles.get((p[0] // tile, p[1] // tile))
 
     def place_model(self, module, x, y, z, heading=0, parent=None):
         if module not in self.models:
@@ -99,23 +107,28 @@ class Floor:
         tile = self.spec["tile_size"]
         ceiling = self.spec["ceiling_height"]
         z = self.floor_z
-        tiles = {}
+        tiles = self.tiles = {}
         edges = defaultdict(set)
         for room in self.spec["rooms"]:
             min_x, min_y = round(room["x"] / tile), round(room["y"] / tile)
             columns, rows = round(room["width"] / tile), round(room["depth"] / tile)
-            for iy in range(min_y, min_y + rows):
-                for ix in range(min_x, min_x + columns):
-                    if (ix, iy) in tiles:
-                        raise ValueError(f"Rooms overlap at tile {(ix, iy)}")
-                    tiles[ix, iy] = room["id"]
-                    for edge in (
-                        (ix, iy, False),
-                        (ix, iy + 1, False),
-                        (ix, iy, True),
-                        (ix + 1, iy, True),
-                    ):
-                        edges[edge].add(room["id"])
+            cells = [
+                (ix, iy)
+                for iy in range(min_y, min_y + rows)
+                for ix in range(min_x, min_x + columns)
+            ]
+            cells.extend((round(x / tile), round(y / tile)) for x, y in room["hall_tiles"])
+            for ix, iy in cells:
+                if (ix, iy) in tiles:
+                    raise ValueError(f"Rooms overlap at tile {(ix, iy)}")
+                tiles[ix, iy] = room["id"]
+                for edge in (
+                    (ix, iy, False),
+                    (ix, iy + 1, False),
+                    (ix, iy, True),
+                    (ix + 1, iy, True),
+                ):
+                    edges[edge].add(room["id"])
         # An edge shared by two tiles of the same room remains open.
         for (ix, iy), owner in tiles.items():
             if tiles.get((ix + 1, iy)) == owner:
@@ -123,7 +136,7 @@ class Floor:
             if tiles.get((ix, iy + 1)) == owner:
                 del edges[ix, iy + 1, False]
             x, y = (ix + 0.5) * tile, (iy + 0.5) * tile
-            imported = self.place_model("floor", x, y, z)
+            imported = self.place_model("floor", x, y, z, parent=self.batches[owner])
             self.solid("floor-tile", (x, y, z - 0.1), (tile, tile, 0.2), "floor", draw=not imported)
             self.solid("ceiling", (x, y, z + ceiling + 0.1), (tile, tile, 0.2), "ceiling")
 
@@ -140,15 +153,19 @@ class Floor:
         for ix, iy, north_south in edges:
             x = (ix + (0 if north_south else 0.5)) * tile
             y = (iy + (0.5 if north_south else 0)) * tile
-            self.build_wall(x, y, north_south, doors.get((ix, iy, north_south)))
+            adjacent = (ix - 1, iy) if north_south else (ix, iy - 1)
+            owner = tiles.get((ix, iy)) or tiles[adjacent]
+            self.build_wall(
+                x, y, north_south, doors.get((ix, iy, north_south)), self.batches[owner]
+            )
 
-    def build_wall(self, x, y, north_south, door):
+    def build_wall(self, x, y, north_south, door, batch):
         z = self.floor_z
         tile = self.spec["tile_size"]
         ceiling = self.spec["ceiling_height"]
         thick = self.spec["wall_thickness"]
         module = "doorway" if door else "wall"
-        imported = self.place_model(module, x, y, z, 90 if north_south else 0)
+        imported = self.place_model(module, x, y, z, 90 if north_south else 0, parent=batch)
 
         if not imported:
             self.decor.trim(x, y, north_south, door)
@@ -173,6 +190,7 @@ class Floor:
         if door.get("starts_locked"):
             segment("locked-front-door", 0, width, 0, height, draw=False)
             self.exit_panel = self.root.attach_new_node("barred-exit")
+            self.exit_panel.set_pos(x, y, z)
             self.decor.exit(self.exit_panel)
             self.exit_bounds = self.collision.bounds[-1]
 
@@ -182,8 +200,11 @@ class Floor:
             x, y, z = (zone[axis] for axis in "xyz")
             size = dimensions[zone["type"]]
             width, depth = size["width"], size["depth"]
+            anchor = self.root.attach_new_node(zone["id"])
+            anchor.set_pos(x, y, z)
+            self.hiding.add(anchor, zone["type"], size)
             if zone["type"] == "hiding_table":
-                imported = self.place_model("table", x, y, z)
+                imported = self.place_model("table", 0, 0, 0, parent=anchor)
                 clearance, top = size["clear_height"], size["top_height"]
                 self.solid(
                     "table-top",
@@ -205,7 +226,12 @@ class Floor:
                         )
             else:
                 imported = self.place_model(
-                    "wardrobe", x, y, z, 180 if zone["access_facing"] == "north" else 0
+                    "wardrobe",
+                    0,
+                    0,
+                    0,
+                    180 if zone["access_facing"] == "north" else 0,
+                    parent=anchor,
                 )
                 panel, height = 0.06, size["height"]
                 closed_side = -1 if zone["access_facing"] == "north" else 1
@@ -234,11 +260,29 @@ class Floor:
                     draw=not imported,
                 )
 
+            anchor.set_collide_mask(BitMask32.all_off())
+
         for prop in self.spec["props"]:
             x, y, z = (prop[axis] for axis in "xyz")
-            if prop["id"] == "oven":
-                width, depth = prop["width"], prop["depth"]
-                self.collision.add_box((x, y, z + 0.52), (width, depth, 1.04))
-            elif prop["id"] == "christmas_tree":
-                self.collision.add_box((x, y, z + 1.28), (0.65, 0.65, 2.56))
-        self.collision.add_box((19.25, 3.71, 1.35), (0.75, 0.27, 1.05))
+            kind = prop["id"]
+            height = prop["height"]
+            center = (x, y, z + height / 2 + (0.825 if kind == "fuse_breaker" else 0))
+            size = (prop["width"], prop["depth"], height)
+            self.solid(kind, center, size, "wood", draw=kind in ("counter", "hearth"))
+            if kind == "shelf":
+                for level in (0.1, 0.68, 1.26, 1.87):
+                    box_mesh(
+                        self.visuals,
+                        "shelf",
+                        (x, y, level),
+                        (size[0], size[1], 0.06),
+                        self.surfaces["wood"],
+                    )
+                for side in (-1, 1):
+                    box_mesh(
+                        self.visuals,
+                        "upright",
+                        (x + side * (size[0] / 2 - 0.04), y, height / 2),
+                        (0.08, size[1], height),
+                        self.surfaces["wood"],
+                    )

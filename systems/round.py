@@ -24,10 +24,19 @@ class Round:
         self.tasks = Tasks(game.floor, self.noise, self.audio)
         points = [(p["x"], p["y"]) for p in game.floor.spec["patrol_waypoints"]]
         models = assets / "models"
-        self.points = points
-        self.yob = Yob(game.floor, models, points)
-        first = Gingerbread(game.floor, models, [points[i] for i in (2, 3, 4, 3)])
-        second = Gingerbread(game.floor, models, [points[i] for i in (5, 6, 0, 6)], first.routes)
+        spawn = game.floor.spec["yob_spawn"]
+        origin = (spawn["x"], spawn["y"])
+        self.points = [origin, *(point for point in points if point != origin)]
+        self.yob = Yob(game.floor, models, self.points)
+        spec = game.floor.spec
+        routes = [
+            [(spawn["x"], spawn["y"]), *(points[i] for i in indices)]
+            for spawn, indices in zip(
+                spec["gingerbread_spawns"], spec["gingerbread_patrols"], strict=True
+            )
+        ]
+        first = Gingerbread(game.floor, models, routes[0])
+        second = Gingerbread(game.floor, models, routes[1], first.routes)
         self.enemies = [self.yob, first, second]
         for i, e in enumerate(self.enemies):
             e.slot = i
@@ -38,6 +47,10 @@ class Round:
         self.finished = True
 
     def spawn_point(self, enemy, points, pos):
+        if dist(points[0], pos) >= 8 and not self.game.floor.collision.blocked(
+            *points[0], 0, enemy.height, enemy.radius
+        ):
+            return points[0]
         clear = (
             p
             for p in points

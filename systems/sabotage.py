@@ -43,7 +43,7 @@ class Sabotage:
         spec = self.floor.spec
         self.doors = [Door(root, d, spec["doorway_size"]["width"]) for d in spec["doorways"]]
         self.kits = []
-        for x, y, z in ((7.25, 2.19, 1.14), (18.96, 1.48, 0.01), (14.95, 5.83, 0.01)):
+        for x, y, z in spec["wire_kits"]:
             kit = root.attach_new_node("copper spool")
             for i in range(5):
                 turn(

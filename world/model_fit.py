@@ -24,6 +24,9 @@ def fit_module(model, module, spec):
     tile = spec["tile_size"]
     if module == "floor":
         width, depth, height = tile, tile, 0.2
+    elif module == "wardrobe":
+        size = spec["furniture_dimensions"]["wardrobe"]
+        width, depth, height = size["width"], size["depth"], size["height"]
     elif module == "table":
         table = spec["furniture_dimensions"]["hiding_table"]
         width, depth, height = table["width"], table["depth"], table["top_height"]

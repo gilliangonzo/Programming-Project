@@ -95,6 +95,8 @@ class Enemy:
         return self.sight
 
     def sees(self, point, eye, flashlight_on=True, crouched=False):
+        if crouched and not flashlight_on and self.floor.hiding.zone_at((*point, 0)) is not None:
+            return False
         delta = Vec3(point[0] - self.node.get_x(), point[1] - self.node.get_y(), 0)
         if delta.length() > self.sight_range(flashlight_on, crouched):
             return False
@@ -151,6 +153,7 @@ class Enemy:
             self.spotted = 0
             self.state, self.search = "SEARCH", 3.5
             return False
+        previously_visible = self.visible
         if dist(pos, point) <= 10 or self.state == "CHASE":
             self.visible = self.sees(
                 point, player.eye + player.body.get_z(), player.flashlight_on, player.crouched
@@ -163,9 +166,13 @@ class Enemy:
         visible = self.visible
         if zone != self.zone:
             self.zone = zone
-            self.witnessed = zone is not None and visible and self.spotted >= self.reaction - 1e-8
+            self.witnessed = (
+                zone is not None and dist(pos, point) < 2.5 and (visible or previously_visible)
+            )
+        if self.witnessed and dist(pos, point) > 2.5:
+            self.witnessed = False
         protected = player.is_hidden and not self.witnessed
-        tracking = visible and not protected
+        tracking = (visible or self.witnessed) and not protected
         self.spotted = self.spotted + dt if tracking else 0
         noticed = tracking and self.spotted >= self.reaction - 1e-8
         lure = next((p for p, r in reversed(noises) if r == 14 and dist(pos, p) <= r), None)
