@@ -1,3 +1,4 @@
+from math import ceil
 from panda3d.core import CardMaker, TextNode, TransparencyAttrib
 
 from graphics.textures import vignette_texture
@@ -47,6 +48,14 @@ class Hud:
         self.label(self.hidden, "HIDDEN", (0, 0, -0.841), 0.034)
         self.count = self.label(self.live, "", (0, 0, -0.937), 0.034)
         self.notice = self.label(self.live, "", (0, 0, 0.57), 0.039)
+        self.ability = self.live.attach_new_node("class-ability")
+        self.ability.set_pos(-base.get_aspect_ratio() + .43, 0, -.839)
+        card(self.ability, "velvet", (-.37, .37, -.055, .051), (.028, .013, .021, .82))
+        self.fill = card(self.ability, "gold", (0, .74, -.056, -.048), (.92, .68, .31, .94))
+        self.fill.set_x(-.37)
+        self.status = self.label(self.ability, "", (0, 0, -.012), .038)
+        self.toast = self.label(self.ability, "", (0, 0, .09), .034)
+        self.flash = card(self.live, "burst", (-3, 3, -1, 1), (1, 1, 1, .19))
         self.update(1, False)
 
     @staticmethod
@@ -61,6 +70,16 @@ class Hud:
         return path
 
     def update(self, stamina, hidden):
+        p = self.player
+        remaining = ceil(p.cooldown)
+        state = f"{remaining}s" if remaining else "READY"
+        if p.power_pitch:
+            state = "ARMED" + (f" / {remaining}s" if remaining else "")
+        self.status.node().set_text(f"[V]  {p.character.ability_name}  \u2022  {state}")
+        self.toast.node().set_text(p.toast if p.toast_time else "")
+        self.fill.set_sx(max(.001, 1 - p.cooldown / p.character.ability_cooldown))
+        self.flash.show() if p.flash else self.flash.hide()
+        self.flash.set_alpha_scale((p.flash / .3) ** 2)
         self.alpha = min(1, self.alpha + 0.1) if stamina < 1 else max(0, self.alpha - 0.06)
         self.meter.set_color_scale(1, 1, 1, self.alpha)
         self.stamina.set_color_scale(

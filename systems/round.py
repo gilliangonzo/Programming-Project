@@ -105,6 +105,7 @@ class Round:
             second.node.show()
             self.active.append(second)
         if count == 3:
+            game.yard.root.reparent_to(game.floor.root)
             self.yob.walk = 2.24
             self.yob.hearing = 1.9
             self.warning = 0
@@ -193,16 +194,19 @@ class Round:
         game = self.game
         player = game.player
         self.elapsed += dt
-        if player.flashlight_on:
+        for timer in ("cooldown", "ghost", "wind", "flash", "toast_time"):
+            setattr(player, timer, max(0, getattr(player, timer) - dt))
+        if player.flashlight_on and not player.flash:
             player.charge = max(0, player.charge - player.character.modify_flashlight_drain(dt / 180))
             if not player.charge:
                 game.toggle_flashlight()
-        else:
+        elif not player.flashlight_on:
             player.charge = min(1, player.charge + dt / 30)
         player.burst = max(0, player.burst - dt)
-        self.noise.traversal(dt, player, game.floor.hazards, self.audio)
+        if not player.ghost:
+            self.noise.traversal(dt, player, game.floor.hazards, self.audio)
         self.step_delay = max(0, self.step_delay - dt)
-        if player.step_radius:
+        if player.step_radius and not player.ghost:
             self.step -= player.distance
         if self.step < 0:
             self.step += 0.78
@@ -210,7 +214,7 @@ class Round:
             if player.distance and not self.step_delay:
                 self.audio.play("footstep_wood")
                 self.step_delay = 0.154
-        self.ornaments.update(dt)
+        self.ornaments.update(dt, self.active)
         # Let the closer door win when the player is outside an active station.
         point = player.body.get_pos().xy
         door = self.nearby_door(player)
@@ -249,6 +253,8 @@ class Round:
         self.held = held
         while self.stage < len(self.tasks.done):
             self.advance(self.stage + 1)
+        if self.stage == 3:
+            game.yard.update(self.elapsed)
         game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches)
         self.ui.update(self.tasks, self.sabotage.progress, self.gift.carried)
         game.hud.objectives.update()
@@ -304,7 +310,8 @@ class Round:
         if chase:
             beat = max(0, sin(14.3 * self.elapsed))
             edge = max(edge, 0.12 + 0.3 * beat**4)
-        hud.shade.set_color(edge, 0, 0, 1)
+        cool = .17 if player.ghost else 0
+        hud.shade.set_color(edge, cool, cool * .84, 1)
         hud.dot.set_scale(1.8 if self.tasks.prompt.startswith("[E]") else 1)
         inventory = (self.stage, self.ornaments.held, self.sabotage.held)
         if inventory != self.inventory:
@@ -322,6 +329,8 @@ class Round:
         sputter = max(0, sin(29 * t + 1.8 * sin(3.6 * t)) + sin(47 * t) - 1.28)
         battery_gain = 1 - low_charge * (.19 + .20 * sputter)
         light_gain = max(.31, (1 - dip) * battery_gain)
+        if player.flash:
+            light_gain = 2.6 + 1.2 * sin(40 * t)
         self.light.set_color(self.color * light_gain)
         game.lighting.cone.set_color_scale(1, 0.68, 0.34, 0.004 * light_gain)
         game.floor.decor.track_portraits(game.lighting.flashlight, game.lighting.flashlight_on, dt)
@@ -330,6 +339,7 @@ class Round:
         self.finished = True
         self.breath.reset()
         if enemy is not None:
+            self.killer = enemy.kind
             self.scare.start(enemy)
         else:
             self.gift_recovered = self.gift.recovered(self.game.player)
@@ -356,6 +366,7 @@ class Round:
     def reset(self):
         self.scare.stop()
         self.escape.stop()
+        self.game.yard.root.detach_node()
         self.breath.reset()
         self.hitstop = self.punch = 0
         self.next_decoy = uniform(12, 22)

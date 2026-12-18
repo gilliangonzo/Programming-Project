@@ -81,16 +81,9 @@ class Tasks:
         else:
             self.audio.play("task_tick", self.sources[station])
 
-    def update(self, dt, player, held, reach=1.25, *, keys=()):
-        point = tuple(player.body.get_pos().xy)
-        pressed, released = held and not self.held, self.held and not held
-        self.held = held
-        self.spark = max(0, self.spark - dt)
-        if self.unlocked:
-            self.prompt = "Front exit open   /   Return to Grand Entry Foyer"
-            return dist(point, self.exit) < 0.65
-
-        selected = next(
+    def nearby(self, player, reach):
+        point = player.body.get_pos().xy
+        return next(
             (
                 a["id"]
                 for a in self.anchors
@@ -104,6 +97,33 @@ class Tasks:
             ),
             None,
         )
+
+    def overclock(self, player):
+        station = self.nearby(player, 1.25)
+        if not station:
+            return False
+        self.active = station
+        if station == "T2":
+            index = next(i for i, target in enumerate(self.TARGET_SWITCHES)
+                         if target != self.switches[i])
+            self.switches[index] = self.TARGET_SWITCHES[index]
+            if self.steps(station) < 3:
+                self.audio.play("task_tick", self.sources[station])
+                return True
+        self.score(tuple(player.body.get_pos().xy), 3 if station == "T2" else 1)
+        self.cancel()
+        return True
+
+    def update(self, dt, player, held, reach=1.25, *, keys=()):
+        point = tuple(player.body.get_pos().xy)
+        pressed, released = held and not self.held, self.held and not held
+        self.held = held
+        self.spark = max(0, self.spark - dt)
+        if self.unlocked:
+            self.prompt = "Front exit open   /   Return to Grand Entry Foyer"
+            return dist(point, self.exit) < 0.65
+
+        selected = self.nearby(player, reach)
         self.prompt = "[E] " + self.PROMPTS[selected] if selected else ""
         if self.active and self.active != selected:
             self.cancel()

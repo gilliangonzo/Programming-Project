@@ -21,7 +21,7 @@ class Objectives:
         self.background = card(self.root, "paper", (0, 1, -1, 0), (0.027, 0.024, 0.039, 0.60))
         self.title = game.menus.text(self.root, "", 0.039, -0.061, 0.045, GOLD)
         self.hint = game.menus.text(self.root, "", 0, -0.058, 0.034, BONE, align=TextNode.A_right)
-        self.badge = game.menus.text(self.root, "", .347, -.058, .031, SAGE)
+        self.badge = game.menus.text(self.root, "", .386, -.058, .028, SAGE)
         self.list = self.root.attach_new_node("checklist")
         self.rows = {}
         self.tasks = game.round.tasks

@@ -1,4 +1,4 @@
-"""Each subclass supplies its appearance and changes one gameplay rule."""
+"""Playable character meshes, passive traits and active class abilities."""
 
 from itertools import pairwise
 from math import cos, exp, pi, sin, tau
@@ -21,6 +21,7 @@ from panda3d.core import (
 )
 
 from graphics.atmosphere import contact_shadow
+from systems.navigation import clear_view
 from graphics.geometry import smooth_oval as oval
 from graphics.geometry import surface
 
@@ -203,6 +204,19 @@ class PlayableCharacter:
     bonus_ornaments = bonus_wire_kits = 0
     vault_duration = .42
     ratings = (.6, .6, .6)
+
+
+    ability_name = "NONE"
+    ability_cooldown = 1
+    ability_short_desc = ""
+    poster_caption = ""
+    death_quips = ("The Yob called.", "A cookie called.")
+
+    def activate_ability(self, player, game_world) -> tuple[bool, str]:
+        return False, "UNAVAILABLE"
+
+    def get_incident_report(self, killer_name):
+        return self.death_quips[1 if "gingerbread" in killer_name.lower() else 0]
 
     def __init__(self):
         self.glb_path = Path(__file__).resolve().parents[1] / "assets/models/chars" / (self.name.lower() + ".glb")
@@ -396,6 +410,34 @@ class Paul(PlayableCharacter):
     flashlight_drain_multiplier = .8
     ratings = (1, .6, .75)
 
+
+    ability_name = "FLASH BURST"
+    ability_cooldown = 28
+    ability_short_desc = "Blind facing enemies for 2.2s. Costs 12% charge."
+    poster_caption = "CHECK YOUR BATTERY, BRO."
+    death_quips = ("Paul flashed Santa. The batteries filed for leave.", "Paul checked the battery. The cookie checked Paul.")
+
+    def activate_ability(self, player, game_world) -> tuple[bool, str]:
+        if player.charge < .12:
+            return False, "NO BATTERY"
+        player.charge -= .12
+        if not player.flashlight_on:
+            game_world.toggle_flashlight()
+        player.flash = .3
+        floor = game_world.floor
+        origin = player.view.get_pos(floor.root)
+        forward = player.view.get_quat(floor.root).get_forward()
+        for enemy in game_world.round.active:
+            eyes = enemy.node.get_pos() + Vec3(0, 0, enemy.eye_height)
+            ray = eyes - origin
+            toward = Vec3(-ray.x, -ray.y, 0).normalized()
+            facing = enemy.node.get_quat().get_forward().dot(toward)
+            if (ray.length() <= 10 and forward.dot(ray.normalized()) > .87
+                    and facing > .25 and clear_view(floor.collision.bounds, origin, eyes)):
+                enemy.stun = max(enemy.stun, 2.2)
+        game_world.round.audio.play("sabotage_zap", volume=.5)
+        return True, "FLASH BURST!"
+
     def modify_flashlight_drain(self, rate):
         return rate * self.flashlight_drain_multiplier
 
@@ -414,6 +456,22 @@ class Seth(PlayableCharacter):
     task_tolerance_bonus = .2
     ratings = (.6, .6, 1)
 
+
+    ability_name = "OVERCLOCK"
+    ability_cooldown = 30
+    ability_short_desc = "Complete one segment or rig a wire ahead."
+    poster_caption = "LAST SEEN DEBATING THE OVEN."
+    death_quips = ("Seth asked Santa for the maintenance log.", "Seth voided the warranty on a gingerbread man.")
+
+    def activate_ability(self, player, game_world) -> tuple[bool, str]:
+        run = game_world.round
+        if run.tasks.overclock(player):
+            game_world.task_keys.clear()
+            return True, "SEGMENT LOCKED"
+        if run.sabotage.quick_wire(player):
+            return True, "SNARE ARMED"
+        return False, "NEED A STATION OR WIRE SPACE"
+
     def modify_task_tolerance(self, window):
         return window * (1 + self.task_tolerance_bonus)
 
@@ -431,6 +489,17 @@ class Sebastian(PlayableCharacter):
     noise_multiplier = .75
     crouch_multiplier = 1.1
     ratings = (.74, 1, .6)
+
+
+    ability_name = "GHOST STEP"
+    ability_cooldown = 26
+    ability_short_desc = "Silent steps and faster crouching for 5s."
+    poster_caption = "STILL UNDER THE TABLE?"
+    death_quips = ("Sebastian held his breath. Santa had time.", "Sebastian was quieter than the cookie. Briefly.")
+
+    def activate_ability(self, player, game_world) -> tuple[bool, str]:
+        player.ghost = 5
+        return True, "GHOST STEP!"
 
     def modify_noise_radius(self, radius):
         return radius * self.noise_multiplier
@@ -459,6 +528,20 @@ class Nick(PlayableCharacter):
         (.346, .169, .139, 0, .019), (.374, 0, 0, 0, .023),
     )
 
+
+    ability_name = "POWER PITCH"
+    ability_cooldown = 22
+    ability_short_desc = "Your next throw stuns nearby gingerbread."
+    poster_caption = "TRIED TO 1v1 SANTA."
+    death_quips = ("Nick challenged Santa to a rematch. Request denied.", "Nick threw a perfect decoy. The cookie stayed.")
+
+    def activate_ability(self, player, game_world) -> tuple[bool, str]:
+        if player.power_pitch:
+            return False, "PITCH ALREADY ARMED"
+        player.power_pitch = True
+        game_world.round.audio.play("task_tick")
+        return True, "POWER PITCH ARMED"
+
     def modify_throw_speed(self, speed):
         return speed * 1.25
 
@@ -485,6 +568,19 @@ class Dennis(PlayableCharacter):
     stamina_regen_multiplier = 1.18
     carry_speed_penalty = .05
     ratings = (.76, .6, .9)
+
+
+    ability_name = "SECOND WIND"
+    ability_cooldown = 28
+    ability_short_desc = "Recover 40% stamina and carry freely for 6s."
+    poster_caption = "DO NOT TOUCH HIS GIFT."
+    death_quips = ("Dennis signed for a delivery from Santa.", "Dennis carried the team. A cookie filed an objection.")
+
+    def activate_ability(self, player, game_world) -> tuple[bool, str]:
+        player.stamina = min(1, player.stamina + .4)
+        player.exhausted = False
+        player.wind = 6
+        return True, "SECOND WIND!"
 
     def build_zipper(self, body):
         """The pullover has no front opening."""

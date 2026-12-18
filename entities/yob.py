@@ -214,7 +214,7 @@ class Enemy:
         lure = next(
             (
                 event[0] for event in reversed(noises)
-                if event[1] == 14 and getattr(event, "kind", None) != "task"
+                if (getattr(event, "kind", None) == "ornament" or event[1] == 14 and getattr(event, "kind", None) != "task")
                 and dist(pos, event[0]) <= event[1]
             ),
             None,

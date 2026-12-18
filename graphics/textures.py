@@ -1,21 +1,17 @@
 from functools import lru_cache
-from io import BytesIO
 
 import numpy as np
-from panda3d.core import PNMImage, StringStream, Texture
-from PIL import Image
+from panda3d.core import Texture
 
 from graphics.geometry import surface
 
 
 def texture_from_pixels(name, pixels, *, srgb=False, repeat=False):
-    with BytesIO() as buffer:
-        Image.fromarray(pixels).save(buffer, format="PNG")
-        image = PNMImage()
-        if not image.read(StringStream(buffer.getvalue())):
-            raise ValueError(f"Could not decode texture {name}")
+    height, width, channels = pixels.shape
     texture = Texture(name)
-    texture.load(image)
+    texture.setup_2d_texture(width, height, Texture.T_unsigned_byte,
+                             Texture.F_rgba if channels == 4 else Texture.F_rgb)
+    texture.set_ram_image_as(pixels[::-1].tobytes(), "RGBA" if channels == 4 else "RGB")
     if srgb:
         texture.set_format(Texture.F_srgb)
     wrap = Texture.WM_repeat if repeat else Texture.WM_clamp
@@ -33,11 +29,16 @@ def surfaces():
     grit = rng.normal(0, 1, x.shape)
 
     def cloud(w, h):
-        return np.asarray(
-            Image.fromarray(rng.standard_normal((h, w)).astype("f")).resize(
-                (512, 512), Image.Resampling.BICUBIC
-            )
-        )
+        samples = rng.standard_normal((h, w))
+        # Periodic smooth interpolation also keeps opposite texture edges continuous.
+        for axis, size in enumerate((h, w)):
+            position = np.arange(512) * size / 512
+            index = position.astype(int)
+            t = position - index
+            weight = (t * t * (3 - 2 * t)).reshape((512, 1) if axis == 0 else (1, 512))
+            samples = (samples.take(index, axis) * (1 - weight)
+                       + samples.take((index + 1) % size, axis) * weight)
+        return samples
 
     def maps(name, rgb, height, rough, metal=0):
         dy, dx = np.gradient(height)

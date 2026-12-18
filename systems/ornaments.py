@@ -48,6 +48,7 @@ class Ornaments:
     def reset(self):
         self.held = 0
         self.flights = {}
+        self.powered = set()
         self.bursts = {}
         for item in self.items:
             item.show()
@@ -85,12 +86,15 @@ class Ornaments:
             self.held -= 1
             ball.set_pos(player.view.get_pos(self.floor.root))
             ball.show()
-            self.flights[i] = player.view.get_quat(self.floor.root).get_forward() * player.character.modify_throw_speed(8) + Vec3(
+            if player.power_pitch:
+                self.powered.add(i)
+                player.power_pitch = False
+            self.flights[i] = player.view.get_quat(self.floor.root).get_forward() * player.character.modify_throw_speed(12 if i in self.powered else 8) + Vec3(
                 0, 0, 2
             )
             break
 
-    def update(self, dt):
+    def update(self, dt, enemies=()):
         for i, (origin, age) in list(self.bursts.items()):
             age += dt
             for j, shard in enumerate(self.pool[i][1]):
@@ -119,7 +123,15 @@ class Ornaments:
                 ):
                     ball.hide()
                     self.audio.play("ornament_shatter", ball)
-                    self.noise.emit_noise(ball.get_pos(), 14, kind="ornament")
+                    powered = i in self.powered
+                    self.powered.discard(i)
+                    self.noise.emit_noise(ball.get_pos(), 22 if powered else 14, kind="ornament")
+                    if powered:
+                        self.audio.play("sabotage_zap", ball, volume=.55)
+                        for enemy in enemies:
+                            if (enemy.kind == "gingerbread_henchman"
+                                    and dist(ball.get_pos().xy, enemy.node.get_pos().xy) <= 3.5):
+                                enemy.stun = max(enemy.stun, 1.8)
                     self.bursts[i] = (ball.get_pos(), 0)
                     del self.flights[i]
                     break

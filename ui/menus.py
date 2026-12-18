@@ -87,6 +87,7 @@ class Menus:
             x, z = 0.14 + (i // 6) * 0.65, 0.03 - (i % 6) * 0.105
             self.text(help_page, key, x, z, 0.043, GOLD)
             self.text(help_page, action, x + 0.174, z, 0.042)
+        self.text(help_page, "V       Class Ability", .81, -.704, .045, GOLD)
         self.button(help_page, "BACK", 0.16, -0.704, g.close_settings, 0.054)
         pause = self.page("PAUSED")
         self.run_card(pause)
@@ -101,7 +102,10 @@ class Menus:
         ):
             self.button(pause, name, -1.16, 0.2 - i * 0.16, fn)
         self.controls(pause)
+        self.gate_hint = self.text(self.root, "Reach the iron gate", 0, -.78, .061, BONE, 1,
+                                    TextNode.A_center)
         intro = self.page("INTRO")
+        self.skip = self.text(intro, "[SPACE]  SKIP", 1.45, -.84, .042, GOLD, align=TextNode.A_right)
         self.objective = self.text(
             intro,
             "Restore power. Stay unheard. Reach the front door.",
@@ -120,6 +124,8 @@ class Menus:
                                      align=TextNode.A_center)
         self.grade = self.text(result, "", .79, -.043, .245, BONE, 2, TextNode.A_center)
         self.gift_bonus = self.text(result, "", .79, -.171, .034, GOLD, align=TextNode.A_center)
+        self.report = self.text(result, "", -1.16, -.66, .036, GOLD)
+        self.incident = self.text(result, "", -1.16, -.756, .047, BONE, 1)
         self.stats = []
         for i, label in enumerate(("CLEAR TIME", "CHARACTER / CLASS", "TASKS COMPLETED",
                                    "HITS TAKEN", "ORNAMENTS THROWN", "MONSTERS SABOTAGED")):
@@ -283,7 +289,7 @@ class Menus:
             visible = k == key or (home and key != "SELECT" and k == "MENU")
             page.show() if visible else page.hide()
         self.scrim.show() if home else self.scrim.hide()
-        if home or key in ("PLAYING", "JUMPSCARE"):
+        if home or key in ("PLAYING", "JUMPSCARE", "YARD"):
             self.veil.hide()
         else:
             self.veil.show()
@@ -301,6 +307,8 @@ class Menus:
             ("CURSED GIFT RECOVERED" if r.gift_recovered else "CURSED GIFT LEFT BEHIND") if won else ""
         )
         character = r.game.player.character
+        self.report.node().set_text("" if won else "OFFICIAL INCIDENT REPORT")
+        self.incident.node().set_text("" if won else character.get_incident_report(r.killer))
         for path, value in zip(
             self.stats,
             (

@@ -43,6 +43,8 @@ class Sabotage:
         root = self.floor.root.attach_new_node("fairy lights")
         spec = self.floor.spec
         self.doors = [Door(root, d, spec["doorway_size"]["width"]) for d in spec["doorways"]]
+        self.portable = [Door(root, {"id": "portable", "x": 0, "y": 0,
+                                     "orientation": "north-south"}, 1.3) for _ in range(3)]
         self.kits = []
         for x, y, z in spec["wire_kits"]:
             kit = root.attach_new_node("copper spool")
@@ -82,7 +84,7 @@ class Sabotage:
         self.wooden = False
         self.scene.clear_light(self.flash)
         self.flash.node().set_color((0, 0, 0, 1))
-        for door in self.doors:
+        for door in self.doors + self.portable:
             door.node.hide()
         for kit in self.kits:
             kit.show()
@@ -92,6 +94,34 @@ class Sabotage:
             spark.hide()
         for puff in self.smoke:
             puff.hide()
+
+    def quick_wire(self, player):
+        wire = next((d for d in self.portable if d not in self.armed), None)
+        if not self.held or wire is None:
+            return False
+        pos = player.body.get_pos()
+        forward = player.body.get_quat().get_forward()
+        center = pos + forward * 1.15
+        axis = int(abs(forward.y) > abs(forward.x))
+        if not clear_view(self.floor.collision.bounds, (*pos.xy, 1), (*center.xy, 1)):
+            return False
+        for offset in (-.57, 0, .57):
+            end = list(center.xy)
+            end[1 - axis] += offset
+            if self.floor.collision.blocked(*end, 0, 1.2, .05):
+                return False
+        wire.axis = axis
+        wire.center = tuple(center.xy)
+        wire.node.set_pos(*wire.center, 1.15)
+        wire.node.set_h(90 if axis else 0)
+        wire.node.show()
+        wire.bulbs.show()
+        wire.clear = True
+        self.armed.add(wire)
+        self.held -= 1
+        self.progress = 0
+        self.audio.play("sabotage_arm", wire.node)
+        return True
 
     def interact(self, player, dt, held, pressed):
         pos = player.body.get_pos()

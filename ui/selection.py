@@ -26,6 +26,7 @@ class Selection:
         card(page, "loadout", (-1.49, .015, -.658, -.022), (.024, .018, .028, .86))
         self.title = menu.text(page, "", -1.415, -.142, .076, GOLD, 1)
         self.perk = menu.text(page, "", -1.413, -.226, .052)
+        self.skill = menu.text(page, "", -1.41, -.283, .036, GOLD)
         self.bars = []
         for i, name in enumerate(("SPEED", "STEALTH", "UTILITY")):
             z = -.332 - i * .083
@@ -83,6 +84,7 @@ class Selection:
         name, role, perk, bonus = self.character.get_summary_lines()
         self.title.node().set_text(f"{name}   /   {role}")
         self.perk.node().set_text(perk)
+        self.skill.node().set_text(f"[V] {self.character.ability_name}   /   {self.character.ability_short_desc}")
         self.bonus.node().set_text("STARTING BONUS     " + bonus)
         for bar, score in zip(self.bars, self.character.ratings):
             bar.set_sx(score)
@@ -127,4 +129,4 @@ class Selection:
         self.game.settings["selected_character"] = self.character.name
         save(self.game.settings_path, self.game.settings)
         self.character.apply_to_player(self.game.player)
-        self.game.play()
+        self.game.play(arrival=True)

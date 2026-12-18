@@ -49,6 +49,9 @@ class Player:
         self.hp = 2
         self.burst = self.safe_time = 0
         self.charge = 1.0
+        self.cooldown = self.ghost = self.flash = self.wind = self.toast_time = 0
+        self.power_pitch = False
+        self.toast = ""
         self.stamina = 1.0
         self.exhausted = False
         self.carrying_gift = False
@@ -104,7 +107,7 @@ class Player:
 
     def move(self, dt, strafe, forward, *, sprint, crouch, vault=False, turn=False, glance=False):
         x, y, feet = self.body.get_pos()
-        sprint_speed = self.SPRINT_SPEED * (1 - self.character.modify_carry_penalty(.12) if self.carrying_gift else 1)
+        sprint_speed = self.SPRINT_SPEED * (1 - self.character.modify_carry_penalty(.12) if self.carrying_gift and not self.wind else 1)
         self.scrape = self.landed = False
         self.slide_cd = max(0, self.slide_cd - dt)
         self.vault_cd = max(0, self.vault_cd - dt)
@@ -207,12 +210,14 @@ class Player:
                 and not self.recovery
             )
             speed = (
-                self.CROUCH_SPEED
+                self.CROUCH_SPEED * (1.15 if self.ghost else 1)
                 if lowered
                 else sprint_speed
                 if self.sprinting
                 else self.WALK_SPEED
             )
+            if self.wind > 5.15 and forward > 0:
+                speed *= 1 + .35 * (self.wind - 5.15) / .85
             if self.recovery:
                 speed *= 0.78
             if self.burst > 0:

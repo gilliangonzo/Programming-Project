@@ -159,6 +159,14 @@ def check_models(g):
         props = MODULES.keys() - expected.keys()
         for name in (*(MODULES[prop] for prop in props), "the_yob.glb", "gingerbread_henchman.glb"):
             (directory / name).write_bytes(glb)
+        from world.winter import Yard
+
+        overrides = {"snowy_pine", "porch_lantern", "iron_gate", "crashed_sleigh"}
+        for name in overrides:
+            (directory / (name + ".glb")).write_bytes(glb)
+        yard = Yard(g, directory)
+        assert yard.models.keys() == overrides
+        yard.root.remove_node()
         floor = Floor(g.render, Path(__file__).parent / "world/floor1_grid.json", directory)
         try:
             assert floor.models.keys() == props, floor.models.keys()
@@ -504,6 +512,22 @@ def check_mansion(g):
     print("PASS: all table approaches, wardrobe, slide and crouch, flashlight and enemy visibility")
 
 
+def finish_yard(g):
+    assert g.state == "YARD"
+    p = g.player
+    assert p.collision is g.yard.collision
+    g.messenger.send("escape")
+    assert g.state == "PAUSED"
+    g.messenger.send("escape")
+    assert g.state == "YARD"
+    for _ in range(240):
+        p.move(.04, 0, 1, sprint=False, crouch=False)
+        g.update_yard(.04)
+        if g.state == "VICTORY":
+            break
+    assert g.state == "VICTORY"
+
+
 def check_horror(g):
     f, p, r = g.floor, g.player, g.round
     tasks, gift, boss = r.tasks, r.gift, r.yob
@@ -592,6 +616,7 @@ def check_horror(g):
     update(False)
     assert g.state == "ESCAPING"
     r.escape.update(1.5)
+    finish_yard(g)
     assert g.state == "VICTORY" and r.gift_recovered and r.grade() == "S+"
     assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT RECOVERED"
     g.messenger.send("r")
@@ -679,6 +704,7 @@ def check_scare(g, enemy):
         if frame in (8, 30, 78, 102):
             g.graphics_engine.render_frame()
     assert g.state == "GAME_OVER" and r.scare.enemy is None
+    assert g.menus.incident.node().get_text() == player.character.get_incident_report(enemy.kind)
     assert r.scare.stage.get_parent().is_empty() and not r.scare.controls
     assert enemy.node.get_parent() == g.floor.root and g.camera.get_transform().is_identity()
     assert abs(g.camLens.get_hfov() - player.fov) < 0.001
@@ -789,7 +815,7 @@ def check_characters(g):
         assert abs(r.tasks.pressure_zone[1] - (.746 if i == 1 else .73)) < 1e-6
         g.advance_intro(3)
         g.messenger.send("r")
-        assert g.state == "INTRO" and names[i].upper() in g.hud.objectives.badge.node().get_text()
+        assert g.state == "PLAYING" and names[i].upper() in g.hud.objectives.badge.node().get_text()
         assert not g.render.find("**/character-stage")
         g.main_menu()
         assert g.render.find_all_matches("**/+Light").get_num_paths() == before
@@ -886,6 +912,7 @@ def check_chase_and_polish(g, counts):
         assert min(start_x, r.tasks.exit[0]) - .1 < g.camera.get_x(g.floor.root) < 9.5
         if interrupt == "complete":
             r.escape.update(.8)
+            finish_yard(g)
             assert g.state == "VICTORY" and not r.audio.loop_keys
             assert g.menus.stats[1].node().get_text() == f"{p.character.name} / {p.character.role}"
             assert g.menus.stats[2].node().get_text() == "3 / 3"
@@ -896,7 +923,7 @@ def check_chase_and_polish(g, counts):
             g.play()
         else:
             g.messenger.send("r")
-        assert g.state == "INTRO"
+        assert g.state == "PLAYING"
         g.advance_intro(3)
         assert counts() == baseline and not r.escape.stage and not r.breath.root.get_parent()
         assert g.floor.exit_panel.get_parent() == g.floor.root and not g.floor.exit_panel.is_hidden()
@@ -906,6 +933,107 @@ def check_chase_and_polish(g, counts):
         assert {key[0] for key in r.audio.loop_keys} == {"ambience_drone"}
     print("PASS: measured Yob ramp and play rate, chase posture, battery, paused clocks/audio, "
           "40ms hitstop and escape completion/interruption with stable node counts")
+
+
+def check_arrival_and_skills(g, counts):
+    from entities.characters import CHARACTER_CLASSES
+
+    r, p = g.round, g.player
+    house = g.floor
+    yard = g.yard
+    assert yard.static.get_tight_bounds() and g.details.root.get_tight_bounds()
+    assert yard.snow.get_parent() == yard.root
+    for dx, dy in ((30, 0), (-30, 0), (0, 30), (0, -30)):
+        x, y = yard.collision.slide(0, 2, 0, dx, dy, p.eye, p.radius)
+        assert -12 < x < 8 and -6 < y < 10
+    reports = set()
+    for cls in CHARACTER_CLASSES:
+        assert "activate_ability" in cls.__dict__
+        friend = cls()
+        friend.apply_to_player(p)
+        g.play()
+        baseline = counts()
+        reports.update(friend.get_incident_report(k) for k in ("the_yob", "gingerbread_henchman"))
+        frames = {key for key, node in g.details.prints.items() if node.get_parent()}
+        assert frames == {c.name for c in CHARACTER_CLASSES if c is not cls}
+        for key in ("escape", "space", None):
+            g.play(arrival=True)
+            assert g.arrival.guest.get_name() == friend.name
+            assert g.arrival.guest.get_parent() == yard.root
+            if key:
+                g.messenger.send(key)
+            else:
+                for t in (1.3, 2.9, 3.85, 4.8, 5.7):
+                    g.advance_intro(t - g.arrival.elapsed)
+                    assert r.elapsed == 0 and p.hp == 2 and all(e.clock == 0 for e in r.enemies)
+                    assert g.state == "INTRO"
+                    if t == 2.9:
+                        assert abs(g.arrival.hinge.get_h()) > 90
+                    if t == 4.8:
+                        assert not r.yob.node.is_hidden()
+                        g.graphicsEngine.render_frame()
+                g.advance_intro(.31)
+            assert g.state == "PLAYING" and not g.arrival.stage and not yard.root.get_parent()
+            assert counts() == baseline and g.camera.get_transform().is_identity()
+            assert abs(g.camLens.get_hfov() - p.fov) < .001 and p.flashlight_on
+            assert r.yob.node.is_hidden() and house.exit_panel.get_parent() == house.root
+        cookie = r.active[0]
+        if friend.name == "Paul":
+            p.charge = .1
+            g.messenger.send("v")
+            assert not p.cooldown and p.toast == "NO BATTERY"
+            p.charge = 1
+            g.toggle_flashlight()
+            cookie.node.set_pos_hpr(14, 8, 0, 180, 0, 0)
+        elif friend.name == "Seth":
+            g.messenger.send("v")
+            assert r.sabotage.armed and not r.sabotage.held
+            g.replay()
+            station = next(a for a in r.tasks.anchors if a["id"] == "T1")
+            p.body.set_pos(station["x"], station["y"], 0)
+        elif friend.name == "Dennis":
+            p.stamina = .22
+            p.carrying_gift = True
+        g.messenger.send("v")
+        assert p.cooldown == friend.ability_cooldown
+        assert friend.ability_name in g.hud.status.node().get_text()
+        if friend.name == "Paul":
+            assert p.flashlight_on and cookie.stun == 2.2 and p.flash == .3 and abs(p.charge - .88) < .0001
+        elif friend.name == "Seth":
+            assert r.tasks.steps("T1") == 1 and not r.tasks.spark
+        elif friend.name == "Sebastian":
+            assert p.ghost == 5
+            p.body.set_pos(*house.hazards.patches[0], 0)
+            p.distance, p.step_radius = 1, 10
+            r.update(.01, False)
+            assert r.step == .78 and not any(house.hazards.cooldowns)
+        elif friend.name == "Nick":
+            p.view.set_p(-66)
+            cookie.node.set_pos(14, 6, 0)
+            g.toss()
+            assert r.ornaments.powered and not p.power_pitch
+            for _ in range(45):
+                r.ornaments.update(.02, r.active)
+            assert cookie.stun == 1.8 and r.noise.events[-1][1] == 22
+        else:
+            assert abs(p.stamina - .62) < .001 and p.wind == 6
+            p.move(.02, 0, 1, sprint=True, crouch=False)
+            assert p.speed > p.SPRINT_SPEED
+        g.toggle_pause()
+        remaining = p.cooldown
+        g.task_mgr.step()
+        assert p.cooldown == remaining
+        g.resume()
+        r.update(.02, False)
+        assert 0 < p.cooldown < remaining
+        g.messenger.send("r")
+        assert not any((p.cooldown, p.wind, p.flash, p.power_pitch, p.ghost, p.toast_time))
+        assert counts() == baseline
+        g.main_menu()
+        assert all(not node.get_parent() for node in g.details.prints.values())
+    assert len(reports) == 10
+    CHARACTER_CLASSES[0]().apply_to_player(p)
+    print("PASS: enclosed yard, 4 arrival beats, both skips, 5 abilities, cooldown pause/reset, posters and reports")
 
 
 def verify(g):
@@ -1003,13 +1131,14 @@ def verify(g):
     g.apply_settings()
     assert g.menus.pages["SETTINGS"].is_hidden()
     check_characters(g)
+    check_arrival_and_skills(g, counts)
     g.menus.buttons[0]["command"]()
     g.selection.start()
     assert g.winter.root.is_hidden() and not f.root.is_hidden()
     assert g.render.find("**/winter-title").is_empty()
     assert g.winter.snow.is_hidden() and all(flame.is_hidden() for flame in g.winter.flames)
     print("PASS: title, help, settings persistence, menu scene hidden on Play")
-    g.advance_intro(2.9)
+    g.advance_intro(5.9)
     assert g.state == "INTRO"
     g.advance_intro(0.1)
     assert g.state == "PLAYING"
@@ -1172,6 +1301,7 @@ def verify(g):
             r.update(0.01, False)
             assert r.finished and g.state == "ESCAPING"
             r.escape.update(1.5)
+            finish_yard(g)
         assert g.state == ("GAME_OVER" if cycle % 2 else "VICTORY")
         g.lighting.toggle_flashlight()
         if cycle == 1:

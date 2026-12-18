@@ -230,9 +230,14 @@ class Lighting:
         security.node().set_attenuation((1, 0.4, 0.68))
         self.light_paths.append(security)
         self.warm_lights.append((security.node(), (0.87, 0.025, 0.015), 1.5))
+        palettes = {
+            "entry": (.89, 1.29, 2.04), "pantry": (.48, .83, 1.39),
+            "gallery": (1.39, .79, .38), "pendant": (2.51, .28, .16),
+            "bakery": (3, 1.46, .44), "parlor": (2.84, 1.15, .38),
+        }
         for name, (x, y) in lamps.items():
             pos = (x, y, 2.39)
-            color = (0.59, 0.69, 0.51) if name == "pantry" else (2.6, 1.28, 0.48)
+            color = palettes.get(name, (2.6, 1.28, .48))
             light = PointLight(name)
             light.set_attenuation((1, 0.4, 0.68))
             path = self.scene.attach_new_node(light)
