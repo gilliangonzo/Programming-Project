@@ -371,7 +371,7 @@ def check_traversal(g, counts):
         assert door.closed and f.collision.blocked(16, 6, 0, 1.75, p.radius)
         assert not clear_view(f.collision.bounds, (15, 6, 1), (17, 6, 1))
         p.body.set_pos(14.6, 6, 0)
-        for enemy, frames, x in ((r.active[0], 80, 16.5), (r.yob, 48, 16.75)):
+        for enemy, frames, x in ((r.active[0], 80, 16.5), (r.yob, 44, 16.75)):
             enemy.reset()
             enemy.node.set_pos(x, 6, 0)
             enemy.node.look_at(15, 6, 0)
@@ -405,7 +405,7 @@ def check_traversal(g, counts):
             not d.closed and not d.broken and not d.node.is_hidden() for d in f.doors
         )
         assert all(s.is_hidden() for s, _ in wire.sparks)
-    print("PASS: slam, LOS, 4s pry, 2.4s breach, pooled splinters, R and menu resets")
+    print("PASS: slam, LOS, 4s pry, 2.18s breach, pooled splinters, R and menu resets")
 
 
 def check_mansion(g):
@@ -590,6 +590,8 @@ def check_horror(g):
     g.messenger.send("tab")
     p.body.set_pos(8.45, 2, 0)
     update(False)
+    assert g.state == "ESCAPING"
+    r.escape.update(1.5)
     assert g.state == "VICTORY" and r.gift_recovered and r.grade() == "S+"
     assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT RECOVERED"
     g.messenger.send("r")
@@ -684,7 +686,11 @@ def check_scare(g, enemy):
 
 
 def check_characters(g):
-    from entities.characters import CHARACTER_CLASSES, PlayableCharacter, create_character
+    from entities.characters import (
+        CHARACTER_CLASSES,
+        PlayableCharacter,
+        create_character,
+    )
 
     menu, selection = g.menus, g.selection
     names = ["Paul", "Seth", "Sebastian", "Nick", "Dennis"]
@@ -694,6 +700,7 @@ def check_characters(g):
              ("modify_noise_radius", .75), ("modify_throw_speed", 1.25),
              ("modify_carry_penalty", .05)]
     before = g.render.find_all_matches("**/+Light").get_num_paths()
+    shells = set()
     menu.buttons[0]["command"]()
     for index, cls in enumerate(CHARACTER_CLASSES):
         c = create_character(names[index])
@@ -706,11 +713,55 @@ def check_characters(g):
         assert abs(low.z) < 1e-5 and abs(high.z - 1.55) < 1e-5
         assert model.find_all_matches("**/+GeomNode")
         if not c.glb_path.exists():
-            assert model.find("**/hair/**/+GeomNode")
+            assert not model.find("**/hair/**/oval*")
+            hair = model.find("**/sculpted-hair-shell")
+            assert hair and hair.get_parent().get_num_children() == 1
+            shape = set()
+            for name, minimum in (("coat-shell", 250), ("face-shell", 300),
+                                  ("sculpted-hair-shell", 600)):
+                geom = model.find("**/" + name).node().get_geom(0)
+                data = geom.get_vertex_data()
+                assert data.get_num_rows() > minimum
+                vertices = GeomVertexReader(data, "vertex")
+                normals = GeomVertexReader(data, "normal")
+                colors = GeomVertexReader(data, "color")
+                bounds = set()
+                for _ in range(data.get_num_rows()):
+                    normal = normals.get_data3()
+                    assert abs(normal.length() - 1) < 1e-5
+                    vertex = vertices.get_data3()
+                    color = colors.get_data4()
+                    bounds.add(tuple(round(float(x), 4) for x in vertex))
+                    if name == "sculpted-hair-shell":
+                        shape.add(round(color.x, 2))
+                assert len(bounds) == data.get_num_rows()
+                if name == "sculpted-hair-shell":
+                    assert len(shape) > 10
+                    shells.add(frozenset(bounds))
+                # Every edge of a closed body/face shell belongs to two faces.
+                if name != "sculpted-hair-shell":
+                    edges = {}
+                    tris = geom.get_primitive(0)
+                    for i in range(0, tris.get_num_vertices(), 3):
+                        a, b, third = (tris.get_vertex(i + offset) for offset in range(3))
+                        for edge in (sorted((a, b)), sorted((b, third)), sorted((third, a))):
+                            key = tuple(edge)
+                            edges[key] = edges.get(key, 0) + 1
+                    assert set(edges.values()) == {2}
+            assert model.find("contact-shadow")
             assert not any(model.find("**/" + word + "*") for word in ("hat", "cap", "beanie", "goggles"))
             frames = model.find("**/glasses-*")
             assert (frames.get_name() if frames else "") == (
                 "" if styles[index] == "none" else "glasses-" + styles[index])
+            if frames:
+                rims = frames.find_all_matches("rim")
+                lenses = frames.find_all_matches("smoked-lens")
+                assert rims.get_num_paths() == lenses.get_num_paths() == 2
+                rows = 32 * 8 if styles[index] == "round" else 20 * 8
+                assert all(rim.node().get_geom(0).get_vertex_data().get_num_rows() == rows
+                           for rim in rims)
+                assert all(abs(lens.get_material().get_base_color().w - .1) < 1e-6
+                           and not lens.get_depth_write() for lens in lenses)
         model.remove_node()
         if not c.glb_path.exists():
             selection.update(2.34)
@@ -719,6 +770,7 @@ def check_characters(g):
         g.graphicsEngine.renderFrame()
         assert selection.stage.get_num_children() == 6
         g.messenger.send("arrow_right")
+    assert len(shells) == sum(not cls().glb_path.exists() for cls in CHARACTER_CLASSES)
     g.messenger.send("escape")
     assert not selection.stage and not g.render.find("**/character-stage")
     assert g.render.find_all_matches("**/+Light").get_num_paths() == before
@@ -741,7 +793,119 @@ def check_characters(g):
         assert not g.render.find("**/character-stage")
         g.main_menu()
         assert g.render.find_all_matches("**/+Light").get_num_paths() == before
-    print("PASS: five character models, modifiers, preview, persistence, viewmodels and retry")
+    print("PASS: five watertight body/face shells, smooth normals, distinct hair/wire frames, modifiers and preview")
+
+
+def check_chase_and_polish(g, counts):
+    r, p, boss = g.round, g.player, g.round.yob
+    g.play()
+    g.advance_intro(3)
+    baseline = counts()
+    assert .92 < boss.chase_speed() / type(p).SPRINT_SPEED < .96
+    assert boss.chase_speed() > 2.45 and boss.chase_speed() > p.WALK_SPEED
+    boss.node.set_pos(13, 6, 0)
+    boss.node.look_at(15, 6, 0)
+    p.body.set_pos(15.5, 6, 0)
+    first = boss.node.get_pos()
+    assert not boss.update(.03, p, None, [], r.audio)
+    slower = (boss.node.get_pos() - first).length() / .03
+    assert boss.walk < slower < boss.chase_speed()
+    visual = boss.visual
+    reference = visual.reference_speed("chase", boss.stride)
+    assert abs(visual.actor.get_play_rate("chase") - slower / reference) < 1e-5
+    last_pitch = visual.motion.get_p()
+    assert not boss.update(.08, p, None, [], r.audio)
+    assert visual.motion.get_p() < last_pitch < 0
+    assert visual.motion.get_z() > 0 and visual.glint > 0
+    assert p.shake == 0
+    boss.footfall(p, r.audio)
+    assert p.shake > 0
+    for enemy in r.enemies:
+        assert enemy.node.find("contact-shadow") == enemy.shadow
+
+    # Let the actual frame callback process pause, impact, escape and retry.
+    r.active.append(boss)
+    p.stamina = .20
+    p.charge = .085
+    p.body.set_pos(14, 5, 0)
+    boss.node.set_pos(30, 18, 0)
+    samples = []
+    for i in range(20):
+        r.update(.031, False)
+        samples.append(r.light.get_color().x / r.color.x)
+    assert .31 <= min(samples) < max(samples) < .92
+    assert not r.breath.root.get_parent().is_empty()
+    assert any(not puff.is_hidden() for puff in r.breath.puffs)
+
+    r.tasks.active = "T1"
+    g.messenger.send("escape")
+    assert g.state == "PLAYING" and r.tasks.active is None
+    g.messenger.send("escape")
+    assert g.state == "PAUSED" and not g.menus.pages["PAUSED"].is_hidden()
+    assert {key[0] for key in r.audio.paused_loops} == {"ambience_drone"}
+    frozen = (r.elapsed, boss.clock, g.lighting.elapsed, p.charge, tuple(r.breath.age))
+    for _ in range(3):
+        g.task_mgr.step()
+    assert (r.elapsed, boss.clock, g.lighting.elapsed, p.charge, tuple(r.breath.age)) == frozen
+    assert all(visual.actor.get_play_rate(clip) == 0 for clip in visual.rates)
+    g.settings_page()
+    g.messenger.send("escape")
+    assert g.state == "PAUSED" and not g.in_settings
+    g.messenger.send("escape")
+    assert g.state == "PLAYING" and not r.audio.paused_loops
+    assert all(visual.actor.get_play_rate(clip) == rate for clip, rate in visual.rates.items())
+
+    r.impact(.8)
+    assert r.hitstop == .04 and g.camera.get_p() < 0
+    mode = g.clock.get_mode()
+    g.clock.set_mode(ClockObject.M_non_real_time)
+    g.clock.set_dt(.01)
+    try:
+        for _ in range(4):
+            g.task_mgr.step()
+            assert r.elapsed == frozen[0]
+        g.task_mgr.step()
+        assert r.elapsed > frozen[0]
+    finally:
+        g.clock.set_mode(mode)
+
+    for interrupt in ("retry", "menu", "complete"):
+        r.tasks.done.update(a["id"] for a in r.tasks.anchors)
+        r.tasks.unlock(r.tasks.exit)
+        p.body.set_pos(8.45, 2, 0)
+        r.update(.01, False)
+        assert g.state == "ESCAPING" and r.finished and not r.breath.root.get_parent()
+        assert not g.floor.exit_panel.is_hidden() and g.floor.exit_panel.get_parent() == r.escape.hinge
+        assert dist(r.escape.hinge.get_pos(g.floor.root).xy, r.tasks.exit) < .71
+        start_x = g.camera.get_x(g.floor.root)
+        elapsed, position = r.elapsed, p.body.get_pos()
+        r.escape.update(.7)
+        g.graphicsEngine.render_frame()
+        assert r.elapsed == elapsed and p.body.get_pos() == position
+        assert r.escape.hinge.get_h() > 90 and not g.camera.get_transform().is_identity()
+        assert min(start_x, r.tasks.exit[0]) - .1 < g.camera.get_x(g.floor.root) < 9.5
+        if interrupt == "complete":
+            r.escape.update(.8)
+            assert g.state == "VICTORY" and not r.audio.loop_keys
+            assert g.menus.stats[1].node().get_text() == f"{p.character.name} / {p.character.role}"
+            assert g.menus.stats[2].node().get_text() == "3 / 3"
+            assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT LEFT BEHIND"
+        if interrupt == "menu":
+            g.main_menu()
+            assert g.state == "MENU" and g.floor.root.is_hidden()
+            g.play()
+        else:
+            g.messenger.send("r")
+        assert g.state == "INTRO"
+        g.advance_intro(3)
+        assert counts() == baseline and not r.escape.stage and not r.breath.root.get_parent()
+        assert g.floor.exit_panel.get_parent() == g.floor.root and not g.floor.exit_panel.is_hidden()
+        assert dist(g.floor.exit_panel.get_pos(g.floor.root).xy, r.tasks.exit) < 1e-5
+        assert g.camera.get_transform().is_identity() and r.light.get_color() == r.color
+        assert p.stamina == p.charge == 1 and not r.hitstop and not r.punch
+        assert {key[0] for key in r.audio.loop_keys} == {"ambience_drone"}
+    print("PASS: measured Yob ramp and play rate, chase posture, battery, paused clocks/audio, "
+          "40ms hitstop and escape completion/interruption with stable node counts")
 
 
 def verify(g):
@@ -854,6 +1018,7 @@ def verify(g):
     assert g.state == "PAUSED" and r.elapsed == 0
     g.resume()
     print("PASS: saved settings, MSAA buffers, shadow presets, intro and pause")
+    check_chase_and_polish(g, counts)
     check_sabotage(g, counts)
 
     def guard(frame, event, arg):
@@ -1005,7 +1170,8 @@ def verify(g):
         else:
             p.body.set_pos(8.45, 2, 0)
             r.update(0.01, False)
-            assert r.finished
+            assert r.finished and g.state == "ESCAPING"
+            r.escape.update(1.5)
         assert g.state == ("GAME_OVER" if cycle % 2 else "VICTORY")
         g.lighting.toggle_flashlight()
         if cycle == 1:

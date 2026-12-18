@@ -96,6 +96,10 @@ class Selection:
         self.model.set_z(.115*pop)
         self.model.set_scale(1-.066*pop, 1-.066*pop, 1+.102*pop+breath)
         self.model.set_h(-14 + 12*t - 10*sin(t))
+        shadow = self.model.find("contact-shadow")
+        if shadow:
+            shadow.set_z(self.stage, .016)
+            shadow.set_alpha_scale(1 - .44 * pop)
         if not self.parts["head"].is_empty():
             self.parts["head"].set_r(3*sin(1.8*t))
         if not self.parts["eyes"].is_empty():

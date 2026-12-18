@@ -3,7 +3,7 @@ from math import exp, sin
 from direct.actor.Actor import Actor
 from gltf._converter import Converter
 from gltf.parseutils import parse_gltf_file
-from panda3d.core import BitMask32, NodePath, TransparencyAttrib
+from panda3d.core import BitMask32, Material, NodePath, TransparencyAttrib, Vec4
 
 
 class YobVisual:
@@ -17,7 +17,8 @@ class YobVisual:
         "attack": ("attack",),
     }
 
-    def __init__(self, path, parent):
+    def __init__(self, path, parent, chase_speed):
+        self.chase_speed = chase_speed
         # Blender may omit the optional nodes list for unused, empty scenes.
         # panda3d-gltf currently expects that list even when loading another scene.
         document = parse_gltf_file(str(path))
@@ -55,25 +56,49 @@ class YobVisual:
             lens.set_transparency(TransparencyAttrib.M_alpha)
             lens.set_depth_write(False)
             lens.hide(BitMask32.bit(2))
+        self.eyes = self.model.find("**/Yob_Eyes/+GeomNode")
+        if self.eyes:
+            self.eye_material = Material(self.eyes.find_material("*"))
+            self.eye_emission = Vec4(self.eye_material.get_emission())
+            self.eyes.set_material(self.eye_material, 1)
+        self.glint = 0
+        # Two planted steps per cycle in the embedded walk and chase clips.
+        self.cycle_times = {
+            "walk": self.actor.get_duration(self.clips["walk"]) if self.clips["walk"] else 4 / 3,
+            "chase": self.actor.get_duration(self.clips["chase"]) if self.clips["chase"] else 2 / 3,
+        }
         self.motion.reparent_to(parent)
         self.weights = {}
+        self.rates = {}
+        self.frozen = False
         self.current = None
 
     def reset(self):
         self.motion.set_pos_hpr(0, 0, 0, 0, 0, 0)
+        self.frozen = False
         for clip in self.weights:
             self.actor.set_control_effect(clip, 0)
             self.actor.stop(clip)
         self.current = None
         self.weights.clear()
+        self.rates.clear()
         self.update(0, "idle", 0, 0, 0, 1, immediate=True)
+
+    def reference_speed(self, state, stride):
+        cycle = "chase" if state == "chase" and self.clips["chase"] else "walk"
+        return 2 * stride / self.cycle_times[cycle]
+
+    def freeze(self, frozen):
+        self.frozen = frozen
+        for clip, rate in self.rates.items():
+            self.actor.set_play_rate(0 if frozen else rate, clip)
 
     @property
     def attack_duration(self):
         clip = self.clips["attack"]
         return self.actor.get_duration(clip) if clip else 0.55
 
-    def update(self, dt, state, phase, elapsed, speed, normal_speed, *, immediate=False):
+    def update(self, dt, state, phase, elapsed, speed, normal_speed, *, immediate=False, reach=0):
         clip = self.clips[state]
         if not clip and state == "chase":
             clip = self.clips["walk"]
@@ -91,8 +116,9 @@ class YobVisual:
                     self.actor.set_control_effect(clip, 0)
                     self.weights[clip] = 0.0
         if clip:
-            rate = max(0.35, min(2.2, speed / normal_speed)) if state in ("walk", "chase") else 1
-            self.actor.set_play_rate(rate, clip)
+            rate = speed / normal_speed if state in ("walk", "chase") and clip != self.clips["idle"] else 1
+            self.rates[clip] = rate
+            self.actor.set_play_rate(0 if self.frozen else rate, clip)
         for name, weight in list(self.weights.items()):
             target = int(name == clip)
             if target == weight:
@@ -102,6 +128,7 @@ class YobVisual:
                 self.actor.set_control_effect(name, 0)
                 self.actor.stop(name)
                 del self.weights[name]
+                del self.rates[name]
             else:
                 if target and updated > 0.995:
                     updated = 1.0
@@ -109,18 +136,32 @@ class YobVisual:
                 self.weights[name] = updated
 
         # An unanimated state retains a grounded visual pose without moving the AI root.
-        x = y = z = pitch = roll = 0
-        if not self.clips[state]:
-            if state in ("walk", "chase"):
+        x = y = z = heading = pitch = roll = 0
+        if state == "chase":
+            drive = min(1, speed / self.chase_speed)
+            swing = sin(phase)
+            heading = 8 * swing * drive
+            roll = 6 * swing * drive
+            z = .033 * swing**2 * drive
+            y = .105 * reach * drive
+            pitch = -(14 + 4 * reach) * drive
+        elif not self.clips[state]:
+            if state == "walk":
                 swing = sin(phase)
                 x, z, roll = 0.035 * swing, 0.038 * abs(swing), 4 * swing
-                pitch = -9 if state == "chase" else -2
+                pitch = -2
             elif state == "stun":
                 x, pitch, roll = 0.022 * sin(elapsed * 48), -7, 6 * sin(elapsed * 52)
             elif state == "attack":
                 lunge = sin(min(1, elapsed / self.attack_duration) * 3.14159)
                 y, pitch = 0.22 * lunge, -12 * lunge
-        goal = (x, y, z, 0, pitch, roll)
+        if self.eyes:
+            target = float(state == "chase")
+            self.glint += (target - self.glint) * blend
+            self.eye_material.set_emission(
+                self.eye_emission + Vec4(.62, .085, .036, 0) * self.glint
+            )
+        goal = (x, y, z, heading, pitch, roll)
         values = (*self.motion.get_pos(), *self.motion.get_hpr())
         if any(values) or any(goal):
             self.motion.set_pos_hpr(*(

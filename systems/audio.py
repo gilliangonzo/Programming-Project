@@ -163,6 +163,12 @@ class Audio:
                 self.steps = clips
         self.sounds = {}
         self.volumes = {}
+        self.loop_keys = set()
+        self.paused_loops = {}
+        for fallback in (False, True):
+            keys = sorted(name for name, path in self.paths.items()
+                          if (path.parent.name == "_synth") == fallback)
+            print(f"SFX {'_synth/' if fallback else 'custom'}: {', '.join(keys)}")
         self.pan = True
         self.sfx = 1.0
 
@@ -200,6 +206,10 @@ class Audio:
             sound = self.sounds[key]
             self.volumes[key] = volume
             sound.set_loop(loop)
+            if loop:
+                self.loop_keys.add(key)
+            else:
+                self.loop_keys.discard(key)
             if name in STEP_PITCH:
                 sound.set_play_rate(uniform(*STEP_PITCH[name]))
             self.mix(name, source, sound, volume)
@@ -209,6 +219,7 @@ class Audio:
             self.paths.pop(name, None)
             self.sounds.pop(key, None)
             self.volumes.pop(key, None)
+            self.loop_keys.discard(key)
 
     def set_sfx_volume(self, value):
         self.sfx = value
@@ -232,7 +243,34 @@ class Audio:
             except DRIVER_ERRORS:
                 logging.getLogger(__name__).debug("Audio driver unavailable", exc_info=True)
 
+    def pause_loops(self):
+        for key in self.loop_keys:
+            if key in self.paused_loops:
+                continue
+            try:
+                sound = self.sounds[key]
+                self.paused_loops[key] = sound.get_time()
+                sound.stop()
+            except DRIVER_ERRORS:
+                logging.getLogger(__name__).debug("Audio driver unavailable", exc_info=True)
+
+    def resume_loops(self):
+        for key, time in self.paused_loops.items():
+            try:
+                sound = self.sounds[key]
+                sound.set_time(time)
+                name, source, _ = key
+                self.mix(name, source, sound, self.volumes[key])
+                sound.play()
+            except DRIVER_ERRORS:
+                logging.getLogger(__name__).debug("Audio driver unavailable", exc_info=True)
+        self.paused_loops.clear()
+
     def stop(self, name=None):
+        for key in tuple(self.loop_keys):
+            if name is None or key[0] == name:
+                self.loop_keys.remove(key)
+                self.paused_loops.pop(key, None)
         for (effect, _, _), sound in self.sounds.items():
             if name is None or effect == name:
                 try:

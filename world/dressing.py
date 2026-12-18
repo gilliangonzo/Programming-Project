@@ -63,16 +63,17 @@ class Dressing:
             )
 
     def exit(self, p):
-        if not self.floor.place_model("front_exit", 0, 0, 0, 90, p):
+        leaf = p.attach_new_node("exit-leaf-geometry")
+        if not self.floor.place_model("front_exit", 0, 0, 0, 90, leaf):
             for i in range(7):
-                box(p, "plank", (0.07, -0.6 + 0.2 * i, 1.2), (0.19, 0.194, 2.4), self.wood)
+                box(leaf, "plank", (0.07, -0.6 + 0.2 * i, 1.2), (0.19, 0.194, 2.4), self.wood)
             for z in (0.32, 1.16, 1.88):
-                box(p, "bar", (0.2, 0, z), (0.1, 1.61, 0.145), self.iron)
+                box(leaf, "bar", (0.2, 0, z), (0.1, 1.61, 0.145), self.iron)
                 for y in (-0.67, -0.48, 0.48, 0.67):
-                    oval(p, (0.26, y, z), (0.02, 0.031, 0.031), gold)
-            box(p, "lock", (0.25, 0, 1.15), (0.125, 0.25, 0.34), gold)
-            oval(p, (0.32, 0, 1.15), (0.01, 0.046, 0.077), coal)
-        p.flatten_strong()
+                    oval(leaf, (0.26, y, z), (0.02, 0.031, 0.031), gold)
+            box(leaf, "lock", (0.25, 0, 1.15), (0.125, 0.25, 0.34), gold)
+            oval(leaf, (0.32, 0, 1.15), (0.01, 0.046, 0.077), coal)
+        leaf.flatten_strong()
         for i in range(3):
             y = p.get_y() - 0.32 + 0.32 * i
             oval(self.static, (p.get_x() + 0.285, y, 2.51), (0.063, 0.126, 0.126), gold)

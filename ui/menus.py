@@ -89,12 +89,13 @@ class Menus:
             self.text(help_page, action, x + 0.174, z, 0.042)
         self.button(help_page, "BACK", 0.16, -0.704, g.close_settings, 0.054)
         pause = self.page("PAUSED")
+        self.run_card(pause)
         self.header(pause, "Paused")
         for i, (name, fn) in enumerate(
             (
                 ("RESUME", g.resume),
                 ("SETTINGS", g.settings_page),
-                ("RESTART", g.play),
+                ("RESTART RUN", g.play),
                 ("MAIN MENU", g.main_menu),
             )
         ):
@@ -113,18 +114,21 @@ class Menus:
         )
         self.objective.set_transparency(TransparencyAttrib.M_alpha)
         result = self.page("RESULT")
+        self.run_card(result)
         self.title = self.header(result, "Escaped")
-        self.grade = self.text(result, "", 0.73, 0.39, 0.23, RED, 1)
-        self.gift_bonus = self.text(result, "", 0.73, 0.29, 0.032, BONE, align=TextNode.A_center)
+        self.grade_label = self.text(result, "SURVIVAL GRADE", .79, .206, .038, GOLD,
+                                     align=TextNode.A_center)
+        self.grade = self.text(result, "", .79, -.043, .245, BONE, 2, TextNode.A_center)
+        self.gift_bonus = self.text(result, "", .79, -.171, .034, GOLD, align=TextNode.A_center)
         self.stats = []
-        for i, label in enumerate(("TIME", "HITS TAKEN", "ORNAMENTS THROWN", "MONSTERS SABOTAGED")):
-            self.text(result, label, -1.16, 0.197 - i * 0.122, 0.05, GRAY)
-            self.stats.append(
-                self.text(result, "", 0.99, 0.197 - i * 0.122, 0.056, BONE, 0, TextNode.A_right)
-            )
-        self.rule(result, -1.16, -0.29, 2.26)
-        self.button(result, "PLAY AGAIN", -1.16, -0.53, g.play)
-        self.button(result, "MAIN MENU", 0.37, -0.53, g.main_menu)
+        for i, label in enumerate(("CLEAR TIME", "CHARACTER / CLASS", "TASKS COMPLETED",
+                                   "HITS TAKEN", "ORNAMENTS THROWN", "MONSTERS SABOTAGED")):
+            z = .235 - i * .089
+            self.text(result, label, -1.16, z, .041, GRAY)
+            self.stats.append(self.text(result, "", .31, z, .046, BONE, 0, TextNode.A_right))
+        self.rule(result, -1.16, -.299, 2.26)
+        self.button(result, "PLAY AGAIN", -1.16, -.49, g.play)
+        self.button(result, "MAIN MENU", .37, -.49, g.main_menu)
         settings = self.panel("SETTINGS", "Settings")
         for i, (key, label) in enumerate((
             ("volume", "Master volume"), ("sfx", "Sound effects"),
@@ -158,6 +162,13 @@ class Menus:
         self.rule(settings, 0.14, -0.563, 1.27)
         self.button(settings, "APPLY", 0.16, -0.704, g.apply_settings, 0.054)
         self.button(settings, "BACK", 1.25, -0.704, g.close_settings, 0.054)
+
+    def run_card(self, page):
+        background = card(page, "smoked glass", (-1.32, 1.28, -.891, .836),
+                          (.031, .024, .036, .84))
+        background.set_bin("fixed", 41)
+        page.set_bin("fixed", 42)
+        card(page, "crimson trim", (-1.32, 1.28, .827, .836), CRIMSON)
 
     def panel(self, key, title):
         page = self.page(key)
@@ -276,7 +287,7 @@ class Menus:
             self.veil.hide()
         else:
             self.veil.show()
-            self.veil.set_color(0.009, 0.009, 0.014, 1 if key == "INTRO" else 0.84)
+            self.veil.set_color(0.009, 0.009, 0.014, {"INTRO": 1, "PAUSED": .54, "ESCAPING": 0}.get(key, .84))
 
     def fade(self, t):
         self.veil.set_color(0, 0, 0, 1 - t * t * (3 - 2 * t))
@@ -285,11 +296,17 @@ class Menus:
     def summary(self, r, won):
         self.title.node().set_text("Escaped" if won else "Game over")
         self.grade.node().set_text(r.grade() if won else "")
-        self.gift_bonus.node().set_text("CURSED GIFT RECOVERED" if won and r.gift_recovered else "")
+        self.grade_label.show() if won else self.grade_label.hide()
+        self.gift_bonus.node().set_text(
+            ("CURSED GIFT RECOVERED" if r.gift_recovered else "CURSED GIFT LEFT BEHIND") if won else ""
+        )
+        character = r.game.player.character
         for path, value in zip(
             self.stats,
             (
                 f"{int(r.elapsed // 60):02}:{int(r.elapsed % 60):02}",
+                f"{character.name} / {character.role}",
+                f"{len(r.tasks.done)} / {len(r.tasks.anchors)}",
                 r.hits,
                 r.thrown,
                 r.sabotage.count,

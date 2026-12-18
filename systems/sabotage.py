@@ -37,6 +37,7 @@ class Door:
 
 class Sabotage:
     def __init__(self, game, noise, audio):
+        self.game = game
         self.noise, self.audio = noise, audio
         self.floor = game.floor
         root = self.floor.root.attach_new_node("fairy lights")
@@ -204,5 +205,7 @@ class Sabotage:
                 self.flash.set_pos(*door.center, 1.15)
                 self.flash.node().set_color((9, 14, 19, 1))
                 self.audio.play("sabotage_zap", door.node)
+                distance = (self.game.player.body.get_pos().xy - self.flash.get_pos().xy).length()
+                self.game.round.impact(max(.23, .78 - .055 * distance))
                 return True
         return False

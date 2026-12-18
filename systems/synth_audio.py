@@ -30,6 +30,8 @@ DURATIONS = {
     "yob_jingle": 0.42,
     "gingerbread_screech": 0.65,
     "steam_vent": 0.73,
+    "night_wind": 2.3,
+    "distant_sleigh": 1.4,
 }
 
 
@@ -137,6 +139,16 @@ def synth(name):
         sweep = tone(780 + 880 * t - 2400 * t**2 + 9 * tone(32))
         s = np.tanh(sweep + 0.6 * tone(1510 + 300 * t) + 0.35 * noise)
         s *= (1 - np.exp(-t * 150)) * np.exp(-t * 3.4)
+    elif name == "night_wind":
+        frequencies = np.fft.rfftfreq(len(t), 1 / RATE)
+        band = np.exp(-((frequencies - 360) / 540) ** 2)
+        gust = np.fft.irfft(np.fft.rfft(noise) * band, n=len(t))
+        s = (gust + .1 * tone(108 + 9 * t)) * np.sin(np.pi * t / t[-1]) ** 1.6
+    elif name == "distant_sleigh":
+        s = sum(
+            (tone(f) + .21 * tone(f * 1.72)) * env(10, delay)
+            for f, delay in ((622, .08), (785, .31), (659, .38), (554, .62))
+        )
     elif name == "steam_vent":
         hiss = np.diff(noise, prepend=0)
         s = (hiss + 0.4 * tone(1120 - 620 * t)) * (1 - np.exp(-t * 68)) * np.exp(-t * 4.8)

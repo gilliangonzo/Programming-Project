@@ -1,10 +1,13 @@
-from math import dist, sin
+from math import dist, exp, sin
+from random import choice, uniform
 
 from panda3d.core import Vec4
 
 from entities.gingerbread import Gingerbread
 from entities.yob import Yob
+from graphics.atmosphere import Breath
 from systems.audio import Audio
+from systems.escape import Escape
 from systems.gift import CursedGift
 from systems.jumpscare import Jumpscare
 from systems.ornaments import Ornaments
@@ -49,6 +52,10 @@ class Round:
         # Panda returns a live color reference. Snapshot it before applying flicker.
         self.color = Vec4(self.light.get_color())
         self.scare = Jumpscare(game)
+        self.escape = Escape(game)
+        self.breath = Breath()
+        self.decoy = game.floor.root.attach_new_node("hallway-sound")
+        self.decoy_points = tuple(dict.fromkeys(points))
         self.finished = True
 
     def spawn_point(self, enemy, points, pos):
@@ -151,9 +158,36 @@ class Round:
             door.start(action)
             slam = action == "SLAM"
             if slam:
-                player.shake = max(player.shake, 0.16)
+                self.impact(.92)
             self.audio.play("door_slam" if slam else "door_creak", door.node)
             self.noise.emit_noise(door.center, 11 if slam else 3)
+
+    def impact(self, force):
+        self.hitstop = .04
+        self.punch = max(self.punch, force)
+        self.game.camera.set_p(-1.5 * self.punch)
+        if self.yob.visual:
+            self.yob.visual.freeze(True)
+
+    def update_punch(self, dt):
+        self.punch *= exp(-19 * dt)
+        camera = self.game.camera
+        if self.punch < .006:
+            self.punch = 0
+            camera.clear_transform()
+            return
+        t = self.elapsed
+        camera.set_pos(.012 * self.punch * sin(91 * t), 0, -.019 * self.punch)
+        camera.set_hpr(.65 * self.punch * sin(76 * t), -1.5 * self.punch,
+                       2.5 * self.punch * sin(52 * t))
+
+    def freeze(self, frozen):
+        if frozen:
+            self.audio.pause_loops()
+        else:
+            self.audio.resume_loops()
+        if self.yob.visual:
+            self.yob.visual.freeze(frozen or self.hitstop > 0)
 
     def update(self, dt, held, task_keys=()):
         game = self.game
@@ -256,6 +290,13 @@ class Round:
                 self.audio.play("heartbeat", loop=True)
             else:
                 self.audio.stop("heartbeat")
+        self.breath.update(dt, player, game.floor.root, game.camera)
+        if self.elapsed >= self.next_decoy:
+            distant = [p for p in self.decoy_points if 6 < dist(p, pos.xy) < 14]
+            if distant and not danger:
+                self.decoy.set_pos(*choice(distant), 1.7)
+                self.audio.play(choice(("house_creak", "distant_sleigh")), self.decoy, volume=.42)
+            self.next_decoy = self.elapsed + uniform(13, 26)
         self.audio.update()
         hud = game.hud
         chase = self.yob.state == "CHASE" and self.yob in self.active
@@ -277,21 +318,26 @@ class Round:
         t = self.elapsed
         strength = max(0, 1 - dist(pos, self.yob.node.get_pos()) / 7) if self.yob in self.active else 0
         dip = strength * (0.14 + 0.11 * sin(33 * t) + 0.69 * max(0, sin(21 * t) + sin(47 * t) - 1))
-        self.light.set_color(self.color * (1 - dip))
-        game.lighting.cone.set_color_scale(1, 0.68, 0.34, 0.004 * (1 - dip))
+        low_charge = max(0, 1 - player.charge / .2)
+        sputter = max(0, sin(29 * t + 1.8 * sin(3.6 * t)) + sin(47 * t) - 1.28)
+        battery_gain = 1 - low_charge * (.19 + .20 * sputter)
+        light_gain = max(.31, (1 - dip) * battery_gain)
+        self.light.set_color(self.color * light_gain)
+        game.lighting.cone.set_color_scale(1, 0.68, 0.34, 0.004 * light_gain)
         game.floor.decor.track_portraits(game.lighting.flashlight, game.lighting.flashlight_on, dt)
 
     def finish(self, enemy):
         self.finished = True
+        self.breath.reset()
         if enemy is not None:
             self.scare.start(enemy)
         else:
-            self.result(True)
+            self.gift_recovered = self.gift.recovered(self.game.player)
+            self.escape.start()
 
     def result(self, won):
         game = self.game
         self.audio.stop()
-        self.gift_recovered = won and self.gift.recovered(game.player)
         game.menus.summary(self, won)
         game.transition("VICTORY" if won else "GAME_OVER")
         if not won:
@@ -309,6 +355,10 @@ class Round:
 
     def reset(self):
         self.scare.stop()
+        self.escape.stop()
+        self.breath.reset()
+        self.hitstop = self.punch = 0
+        self.next_decoy = uniform(12, 22)
         self.inventory = None
         self.hits = self.thrown = 0
         self.sabotage.reset()
@@ -339,7 +389,6 @@ class Round:
         self.tasks.configure_windows(character)
         self.active = [self.enemies[1]]
         self.yob.walk, self.yob.hearing = Yob.walk, Yob.hearing
-        self.audio.play("ambience_drone", loop=True)
         game.hud.shade.set_color(0, 0, 0, 1)
         game.hud.notice.node().set_text("")
         game.hud.alpha = 0

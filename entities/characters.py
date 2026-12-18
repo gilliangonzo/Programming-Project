@@ -1,17 +1,179 @@
 """Each subclass supplies its appearance and changes one gameplay rule."""
 
-from math import cos, sin, tau
+from itertools import pairwise
+from math import cos, exp, pi, sin, tau
 from pathlib import Path
 
-from panda3d.core import Filename, NodePath
+from panda3d.core import (
+    BitMask32,
+    Filename,
+    Geom,
+    GeomNode,
+    GeomTriangles,
+    GeomVertexArrayFormat,
+    GeomVertexData,
+    GeomVertexFormat,
+    GeomVertexWriter,
+    InternalName,
+    NodePath,
+    TransparencyAttrib,
+    Vec3,
+)
 
-from graphics.geometry import smooth_oval as oval, rod, surface
+from graphics.atmosphere import contact_shadow
+from graphics.geometry import smooth_oval as oval
+from graphics.geometry import surface
 
 INK = surface("espresso", (.012, .007, .009), .27)
 WHITE = surface("porcelain", (.94, .92, .87), .24)
 GLINT = surface("catchlight", (1, 1, 1), .1, emission=(.7, .7, .7))
 WIRE = surface("tortoiseshell", (.043, .017, .009), .28, metallic=.42)
 SIDES = (-1, 1)
+vertex_format = GeomVertexFormat(GeomVertexFormat.get_v3n3c4t2())
+tangents = GeomVertexArrayFormat()
+tangents.add_column(InternalName.get_tangent(), 4, Geom.NT_float32, Geom.C_vector)
+vertex_format.add_array(tangents)
+SHELL_FORMAT = GeomVertexFormat.register_format(vertex_format)
+
+
+def _smooth_mesh(parent, name, positions, faces, mat, colors=None):
+    """Average area-weighted face normals across the shared shell vertices."""
+    normals = [Vec3() for _ in positions]
+    data = GeomVertexData(name, SHELL_FORMAT, Geom.UH_static)
+    triangles = GeomTriangles(Geom.UH_static)
+    for a, b, c in faces:
+        normal = (positions[b] - positions[a]).cross(positions[c] - positions[a])
+        for i in (a, b, c):
+            normals[i] += normal
+        triangles.add_vertices(a, b, c)
+    vertex, normal, color, uv, tangent = (
+        GeomVertexWriter(data, column) for column in ("vertex", "normal", "color", "texcoord", "tangent")
+    )
+    for i, (point, direction) in enumerate(zip(positions, normals)):
+        vertex.add_data3(point)
+        direction.normalize()
+        normal.add_data3(direction)
+        basis = Vec3(1, 0, 0) if abs(direction.z) > .9 else Vec3(0, 0, 1)
+        tangent.add_data4(*basis.cross(direction).normalized(), 1)
+        color.add_data4(*(colors[i] if colors is not None else (1, 1, 1, 1)))
+        uv.add_data2(0, 0)
+    geom = Geom(data)
+    geom.add_primitive(triangles)
+    node = GeomNode(name)
+    node.add_geom(geom)
+    path = parent.attach_new_node(node)
+    path.set_material(mat[0])
+    return path
+
+
+def _strip(faces, a, b, segments):
+    for i in range(segments):
+        j = (i + 1) % segments
+        faces.extend(((a + i, a + j, b + i), (a + j, b + j, b + i)))
+
+
+def _build_lofted_mesh(parent, name, profile, mat, segments=24, *, shade=None, shape=None):
+    """Loft elliptical rings from bottom to top with single-vertex poles."""
+    points, faces, colors = [Vec3(profile[0][3], profile[0][4], profile[0][0])], [], []
+    if shade:
+        colors.append(shade(0, 0))
+    for ring, (z, rx, ry, x, y) in enumerate(profile[1:-1], 1):
+        start = len(points)
+        for i in range(segments):
+            angle = i * tau / segments
+            point = Vec3(x + rx * cos(angle), y + ry * sin(angle), z)
+            points.append(shape(point, angle) if shape else point)
+            if shade:
+                colors.append(shade(ring, angle))
+        if ring == 1:
+            faces.extend((0, start + (i + 1) % segments, start + i) for i in range(segments))
+        else:
+            _strip(faces, start - segments, start, segments)
+    z, _, _, x, y = profile[-1]
+    top = len(points)
+    points.append(Vec3(x, y, z))
+    if shade:
+        colors.append(shade(len(profile) - 1, 0))
+    faces.extend((start + i, start + (i + 1) % segments, top) for i in range(segments))
+    return _smooth_mesh(parent, name, points, faces, mat, colors if shade else None)
+
+
+def _build_swept_tube(parent, name, path, radius, mat, *, closed=False):
+    """Sweep one circular wire along a planar curve or an eyeglass temple."""
+    path = [Vec3(*p) for p in path]
+    points, faces = [], []
+    sides = 8
+    reference = Vec3(0, 1, 0)
+    if not closed and abs(path[-1].y - path[0].y) > abs(path[-1].z - path[0].z):
+        reference = Vec3(0, 0, 1)
+    for i, point in enumerate(path):
+        a = path[i - 1] if closed or i > 0 else point
+        b = path[(i + 1) % len(path)] if closed or i < len(path) - 1 else point
+        tangent = (b - a).normalized()
+        axis = tangent.cross(reference)
+        axis.normalize()
+        cross = tangent.cross(axis)
+        for j in range(sides):
+            angle = j * tau / sides
+            points.append(point + (axis * cos(angle) + cross * sin(angle)) * radius)
+        if i:
+            _strip(faces, (i - 1) * sides, i * sides, sides)
+    if closed:
+        _strip(faces, (len(path) - 1) * sides, 0, sides)
+    else:
+        for i in range(1, sides - 1):
+            faces.extend(((0, i + 1, i), (len(points) - sides, len(points) - sides + i,
+                                           len(points) - sides + i + 1)))
+    return _smooth_mesh(parent, name, points, faces, mat)
+
+
+def _build_sculpted_hair_shell(parent, profile, head_profile, mat):
+    """One crown-to-hairline surface, curled inward under its scalloped edge."""
+    taper, height, wave, sweep, split, curls, fringe = profile
+    points, faces, colors = [], [], []
+    segments, rings = 48, 14
+    for j in range(rings):
+        t = (j + 1) / rings
+        for i in range(segments):
+            a = i * tau / segments
+            front = max(0, -sin(a))
+            part = exp(-((cos(a) / .14) ** 2)) * front**6
+            edge = 1.99 - taper - fringe * front**3 - split * part
+            edge += wave * sin(7 * a + .8) * (.32 + .68 * front)
+            edge -= sweep * cos(a) * front**2
+            angle = t * max(.62, edge)
+            az = a + sweep * (1 - t) * sin(a)
+            groove = wave * .050 * sin(10 * az + 5 * t) * sin(pi * t ** .74)
+            texture = curls * .020 * sin(21 * az + 16 * t) * sin(17 * t - 8 * az)
+            inset = .030 * max(0, (t - .91) / .09) ** 2
+            r = sin(angle)
+            x = (.453 + groove + texture - inset) * r * cos(az)
+            y = (.386 + groove + texture - inset) * r * sin(az) + .012
+            z = .009 + (.380 + height + texture - inset) * cos(angle)
+            z -= split * .034 * part * sin(pi * t)
+            # Tuck the final rows into the scalp, even on the high sections of the fringe.
+            blend = max(0, (t - .76) / .24) ** 1.6
+            if blend:
+                z = min(z, head_profile[-1][0] - .024 * blend)
+                for low, high in pairwise(head_profile):
+                    if low[0] <= z <= high[0]:
+                        alpha = (z - low[0]) / (high[0] - low[0])
+                        rx, ry, cx, cy = (a0 + (b0 - a0) * alpha
+                                          for a0, b0 in zip(low[1:], high[1:]))
+                        target_x = cx + (rx - .013) * cos(az)
+                        target_y = cy + (ry - .013) * sin(az)
+                        x += (target_x - x) * blend
+                        y += (target_y - y) * blend
+                        break
+            points.append(Vec3(x, y, z))
+            value = .97 - .36 * t**3 + .055 * sin(10 * az + 5 * t) * sin(pi * t)
+            colors.append((value, value, value, 1))
+        if j:
+            _strip(faces, j * segments, (j - 1) * segments, segments)
+    points.append(Vec3(0, .012, .389 + height))
+    colors.append((.99, .99, .99, 1))
+    faces.extend((i, (i + 1) % segments, len(points) - 1) for i in range(segments))
+    return _smooth_mesh(parent, "sculpted-hair-shell", points, faces, mat, colors)
 
 
 class PlayableCharacter:
@@ -24,6 +186,16 @@ class PlayableCharacter:
     secondary_color = (.03, .042, .061)
     accent_color = (.94, .57, .18)
     glasses_style = "none"
+    hair_profile = (0, .045, .12, 0, 0, 0, .93)
+    jaw_width = 1.0
+    head_profile = (
+        (-.348, 0, 0, 0, -.037), (-.332, .103, .118, 0, -.046),
+        (-.289, .213, .202, 0, -.039), (-.223, .317, .269, 0, -.027),
+        (-.142, .379, .316, 0, -.008), (-.049, .415, .352, 0, 0),
+        (.059, .421, .354, 0, 0), (.153, .393, .326, 0, .008),
+        (.227, .340, .281, 0, .014), (.295, .255, .214, 0, .016),
+        (.344, .156, .140, 0, .018), (.373, 0, 0, 0, .02),
+    )
     sprint_multiplier = stamina_regen_multiplier = noise_multiplier = 1.0
     flashlight_drain_multiplier = crouch_multiplier = 1.0
     task_tolerance_bonus = 0
@@ -34,6 +206,10 @@ class PlayableCharacter:
 
     def __init__(self):
         self.glb_path = Path(__file__).resolve().parents[1] / "assets/models/chars" / (self.name.lower() + ".glb")
+        self.face_rings = tuple(
+            (z, rx * (1 + (self.jaw_width - 1) * exp(-((z + .225) / .13)**2)), ry, x, y)
+            for z, rx, ry, x, y in self.head_profile
+        )
         self.skin = surface("complexion", self.skin_color, .72)
         self.hair = surface("hair", self.hair_color, .74)
         self.fabric = surface("jacket", self.primary_color, .88)
@@ -85,36 +261,62 @@ class PlayableCharacter:
         center = (low + high) * .5
         center.z = low.z
         model.set_pos((model.get_pos() - center) * scale)
+        contact_shadow(root, .48, .36)
         return root
 
     def build_procedural_model(self):
         """Keep moving parts on separate pivots and batch the fixed details."""
         model = NodePath("doll")
         body = model.attach_new_node("body")
-        oval(body, (0, 0, .58), (.31, .252, .386), self.fabric, 24)
-        oval(body, (0, .08, .845), (.339, .27, .145), self.fabric, 20)
+        def fabric_shade(ring, angle):
+            shade = .92 + .08 * cos(angle + 1.4) - (.10 if ring < 3 else 0)
+            return shade, shade, shade, 1
+
+        _build_lofted_mesh(body, "coat-shell", (
+            (.215, 0, 0, 0, .015), (.237, .171, .136, 0, .015),
+            (.277, .253, .187, 0, .02), (.351, .289, .216, 0, .018),
+            (.455, .302, .234, 0, .019), (.58, .316, .247, 0, .022),
+            (.70, .337, .247, 0, .029), (.796, .345, .226, 0, .042),
+            (.863, .313, .197, 0, .043), (.917, .242, .162, 0, .039),
+            (.953, .159, .127, 0, .032), (.997, .116, .097, 0, .023),
+            (1.049, .108, .08, 0, .022), (1.063, 0, 0, 0, .022),
+        ), self.fabric, shade=fabric_shade)
         self.build_zipper(body)
         for side in SIDES:
             arm = model.attach_new_node(f"arm{side}")
-            arm.set_pos(side * .31, 0, .745)
-            arm.set_r(-side * 14)
-            oval(arm, (0, 0, -.125), (.105, .11, .208), self.fabric, 16)
-            oval(arm, (0, 0, -.27), (.101, .105, .055), self.trim)
-            oval(arm, (0, -.013, -.335), (.089, .093, .09), self.skin)
+            arm.set_pos(side * .281, .024, .751)
+            arm.set_r(-side * 10)
+            _build_lofted_mesh(arm, "sleeve-shell", (
+                (-.308, 0, 0, 0, -.02), (-.295, .064, .074, 0, -.016),
+                (-.262, .087, .091, 0, -.009), (-.171, .099, .106, 0, .016),
+                (-.084, .106, .108, 0, .017), (.009, .113, .112, 0, .012),
+                (.073, .089, .094, -side * .013, .011), (.104, 0, 0, -side * .027, .007),
+            ), self.fabric, 16)
+            oval(arm, (0, -.029, -.319), (.074, .073, .075), self.skin, 16)
             foot = model.attach_new_node(f"foot{side}")
-            foot.set_pos(side * .146, 0, .27)
-            oval(foot, (0, 0, -.064), (.111, .114, .162), self.trim)
-            oval(foot, (0, -.044, -.171), (.14, .176, .098), INK, 16)
-            oval(foot, (0, -.046, -.208), (.141, .174, .059), self.accent, 16)
-            rod(body, (side * .09, -.203, .829), (side * .105, -.25, .649), .011, self.accent)
+            foot.set_pos(side * .144, .012, .292)
+            _build_lofted_mesh(foot, "leg-shell", (
+                (-.207, 0, 0, 0, -.014), (-.186, .075, .073, 0, -.012),
+                (-.118, .091, .103, 0, .01), (-.051, .102, .108, 0, .017),
+                (.024, .11, .109, 0, .004), (.077, .086, .082, 0, 0),
+                (.11, 0, 0, 0, 0),
+            ), self.trim, 16)
+            _build_lofted_mesh(foot, "boot-shell", (
+                (-.283, 0, 0, 0, -.04), (-.279, .098, .133, 0, -.052),
+                (-.26, .133, .165, 0, -.052), (-.227, .14, .167, 0, -.053),
+                (-.195, .125, .141, 0, -.043), (-.162, .104, .103, 0, -.015),
+                (-.131, .082, .078, 0, -.003), (-.106, 0, 0, 0, 0),
+            ), self.trim, 20, shade=lambda ring, _: (
+                (.51, .51, .54, 1) if ring < 4 else (.96, .96, 1, 1)
+            ))
         head = model.attach_new_node("head")
-        head.set_z(1.153)
+        head.set_z(1.272)
         self.build_head_shape(head)
         eyes = head.attach_new_node("eyes")
         eyes.set_z(-.014)
         lids = head.attach_new_node("eyelids")
         for side in SIDES:
-            oval(lids, (side*.158, -.348, 0), (.12, .072, .136), self.skin, 20)
+            oval(lids, (side*.158, -.348, 0), (.12, .088, .128), self.skin, 20)
             oval(lids, (side*.158, -.415, -.004), (.092, .009, .008), INK, 16)
             oval(head, (.39 * side, 0, -.048), (.074, .079, .101), self.skin, 16)
             x = side * .158
@@ -128,42 +330,55 @@ class PlayableCharacter:
         self.build_glasses(head)
         self.build_hair(head.attach_new_node("hair"))
         self.build_accessories(head, body)
-        for part in [body, eyes, head.find("hair"), head.find("glasses-*")]:
+        for part in [eyes, lids]:
             if not part.is_empty():
                 part.flatten_strong()
         return model
 
     def build_zipper(self, body):
         """Follow the rounded front of the coat."""
-        points = [(0, -.255, .51), (0, -.257, .61), (0, -.242, .71), (0, -.211, .805)]
-        for a, b in zip(points, points[1:]):
-            rod(body, a, b, .008, self.trim)
+        points = [(0, -.211, .46), (0, -.228, .58), (0, -.22, .7),
+                  (0, -.187, .797), (0, -.153, .863), (0, -.128, .917)]
+        _build_swept_tube(body, "zipper", points, .008, self.trim)
 
     def build_head_shape(self, head):
         """The default face has full rounded cheeks."""
-        oval(head, (0, 0, 0), (.423, .361, .368), self.skin, 32)
+        _build_lofted_mesh(head, "face-shell", self.face_rings, self.skin, 36)
 
     def build_glasses(self, head):
         """Open wire frames leave the pupils unobstructed."""
         if self.glasses_style == "none":
             return
         frame = head.attach_new_node("glasses-" + self.glasses_style)
+        glass = surface("smoked lenses", (.66, .70, .75), .28)
+        glass[0].set_base_color((.66, .70, .75, .10))
         for side in SIDES:
             if self.glasses_style == "round":
-                points = [(.149*cos(i*tau/28), .149*sin(i*tau/28)) for i in range(28)]
+                points = [(.147 * cos(i * tau / 32), .147 * sin(i * tau / 32)) for i in range(32)]
             else:
-                points = [(-.149, -.122), (.149, -.122), (.149, .122), (-.149, .122)]
-            loop = [(side * .163 + x, -.424, z - .014) for x, z in points]
-            for a, b in zip(loop, loop[1:] + loop[:1]):
-                rod(frame, a, b, .009, WIRE)
-            rod(frame, (side*.312, -.424, -.014), (side*.423, .005, .01), .009, WIRE)
-        rod(frame, (-.025, -.424, .016), (.025, -.424, .016), .013, WIRE)
+                points = []
+                for cx, cz, start in ((.126, .108, 0), (-.126, .108, pi / 2),
+                                       (-.126, -.108, pi), (.126, -.108, 3 * pi / 2)):
+                    for i in range(5):
+                        a = start + i * pi / 8
+                        points.append((cx + .018 * cos(a), cz + .018 * sin(a)))
+            loop = [(side * .162 + x, -.444 + .034 * (side * .162 + x)**2, z - .014)
+                    for x, z in points]
+            _build_swept_tube(frame, "rim", loop, .010, WIRE, closed=True)
+            _build_swept_tube(frame, "temple", [(side*.306, -.436, .009),
+                (side*.364, -.365, .012), (side*.399, -.18, .011),
+                (side*.424, -.045, -.008), (side*.423, .025, -.033)], .009, WIRE)
+            lens_points = [Vec3(side * .162, -.446, -.014), *(Vec3(*p) for p in loop)]
+            lens = _smooth_mesh(frame, "smoked-lens", lens_points,
+                                [(0, i + 1, (i + 1) % len(loop) + 1) for i in range(len(loop))], glass)
+            lens.set_transparency(TransparencyAttrib.M_alpha)
+            lens.set_depth_write(False)
+            lens.hide(BitMask32.bit(2))
+        _build_swept_tube(frame, "bridge", [(-.025, -.444, .009), (0, -.458, .024),
+                                          (.025, -.444, .009)], .011, WIRE)
 
     def build_hair(self, head):
-        """Add the back and side hair shared by the longer cuts."""
-        oval(head, (0, .11, .124), (.445, .354, .324), self.hair, 24)
-        for side in SIDES:
-            oval(head, (side*.374, -.017, .148), (.089, .22, .189), self.hair, 16)
+        _build_sculpted_hair_shell(head, self.hair_profile, self.face_rings, self.hair)
 
     def build_accessories(self, head, body):
         """Optional hook for extra clothing or equipment."""
@@ -174,6 +389,8 @@ class Paul(PlayableCharacter):
     name, role = "Paul", "Scout"
     tagline = "8% faster sprint  /  20% less light drain"
     glasses_style = "round"
+    jaw_width = .96
+    hair_profile = (0, .057, .20, .08, 0, .35, .91)
     hair_color = (.025, .012, .009)
     sprint_multiplier = 1.08
     flashlight_drain_multiplier = .8
@@ -182,15 +399,6 @@ class Paul(PlayableCharacter):
     def modify_flashlight_drain(self, rate):
         return rate * self.flashlight_drain_multiplier
 
-    def build_hair(self, head):
-        super().build_hair(head)
-        for i in range(16):
-            a = i*tau/16
-            oval(head, (.363*cos(a), .294*sin(a), .202 - .062*sin(a) + .024*cos(5*a)),
-                 (.123, .124, .144), self.hair, 16)
-        for i in range(-2, 3):
-            oval(head, (.135*i, -.227, .297 - .017*i*i), (.158, .151, .132), self.hair, 16)
-
 
 class Seth(PlayableCharacter):
     """Mechanic with symmetrical curtain bangs."""
@@ -198,6 +406,8 @@ class Seth(PlayableCharacter):
     tagline = "20% wider oven and splice windows"
     glasses_style = "round"
     primary_color = (.61, .245, .014)
+    jaw_width = 1.06
+    hair_profile = (-.02, .034, .055, 0, .55, 0, .84)
     hair_color = (.095, .038, .017)
     skin_color = (.78, .452, .279)
     bonus_wire_kits = 1
@@ -207,21 +417,15 @@ class Seth(PlayableCharacter):
     def modify_task_tolerance(self, window):
         return window * (1 + self.task_tolerance_bonus)
 
-    def build_hair(self, head):
-        super().build_hair(head)
-        for side in SIDES:
-            for i in range(3):
-                lock = oval(head, (side*(.2+.059*i), -.215+.042*i, .294-.052*i),
-                            (.244, .146, .106), self.hair, 20)
-                lock.set_r(side*(29 + i*11))
-
 
 class Sebastian(PlayableCharacter):
     """Sneaker with close cropped sides and a compact curly crown."""
     name, role = "Sebastian", "Sneaker"
     tagline = "25% quieter steps and slides  /  10% faster crouch"
     primary_color = (.008, .14, .104)
-    skin_color = (.43, .185, .088)
+    skin_color = (.63, .34, .185)
+    jaw_width = 1.02
+    hair_profile = (.48, .109, .074, 0, 0, 1.0, .49)
     hair_color = (.018, .009, .008)
     accent_color = (.73, .139, .052)
     noise_multiplier = .75
@@ -231,19 +435,7 @@ class Sebastian(PlayableCharacter):
     def modify_noise_radius(self, radius):
         return radius * self.noise_multiplier
 
-    def build_hair(self, head):
-        oval(head, (0, .049, .172), (.414, .343, .254), self.hair, 24)
-        for i in range(-4, 5):
-            for j in range(-3, 4):
-                d = (i/4.4)**2 + (j/3.6)**2
-                if d <= 1:
-                    oval(head, (.085*i, .084*j, .399 - .085*d + .011*sin(8*i+j)),
-                         (.084, .082, .081), self.hair, 12)
 
-    def build_accessories(self, head, body):
-        for z in (.783, .849):
-            oval(body, (0, 0, z), (.352, .314, .073), self.accent, 24)
-        oval(body, (.17, -.251, .681), (.081, .054, .175), self.accent).set_r(-13)
 
 
 class Nick(PlayableCharacter):
@@ -251,35 +443,33 @@ class Nick(PlayableCharacter):
     name, role = "Nick", "Distractor"
     tagline = "25% faster throws  /  quicker vaults"
     primary_color = (.009, .079, .6)
+    hair_profile = (.10, .117, .25, .43, 0, .12, .87)
     hair_color = (.94, .58, .109)
     skin_color = (.95, .659, .457)
     bonus_ornaments = 2
     vault_duration = .34
     ratings = (.8, .6, .86)
 
-    def build_zipper(self, body):
-        rod(body, (0, -.268, .403), (0, -.268, .783), .008, self.trim)
+    head_profile = (
+        (-.345, 0, 0, 0, -.094), (-.326, .097, .106, 0, -.092),
+        (-.281, .174, .185, 0, -.073), (-.212, .249, .245, 0, -.056),
+        (-.134, .330, .297, 0, -.022), (-.043, .384, .337, 0, -.009),
+        (.047, .396, .34, 0, .002), (.124, .389, .34, 0, .012),
+        (.206, .350, .294, 0, .011), (.289, .271, .215, 0, .014),
+        (.346, .169, .139, 0, .019), (.374, 0, 0, 0, .023),
+    )
 
     def modify_throw_speed(self, speed):
         return speed * 1.25
 
     def build_head_shape(self, head):
-        oval(head, (0, 0, .044), (.397, .36, .332), self.skin, 28)
-        oval(head, (0, -.037, -.093), (.322, .307, .278), self.skin, 24)
-        for side in SIDES:
-            oval(head, (side*.16, -.311, .135), (.135, .044, .053), self.skin).set_r(-side*13)
-            oval(head, (side*.16, -.365, .139), (.101, .021, .021), self.hair).set_r(-side*13)
+        def brow(point, angle):
+            front = max(0, -sin(angle))
+            ridge = exp(-((point.z - .122) / .073)**2)
+            point.y -= .044 * front**4 * ridge
+            return point
 
-    def build_hair(self, head):
-        super().build_hair(head)
-        for i in range(-4, 5):
-            tuft = oval(head, (.082*i, -.197+.05*cos(i*4), .355-.006*i*i),
-                        (.092, .138, .185), self.hair, 16)
-            tuft.set_hpr(0, 18*sin(i*2), 47*sin(i*4+1))
-
-    def build_accessories(self, head, body):
-        for i in range(3):
-            oval(body, (0, 0, .408+.141*i), (.329, .271, .114), self.fabric, 20)
+        _build_lofted_mesh(head, "face-shell", self.face_rings, self.skin, 36, shape=brow)
 
 
 class Dennis(PlayableCharacter):
@@ -287,6 +477,8 @@ class Dennis(PlayableCharacter):
     name, role = "Dennis", "Hauler"
     tagline = "18% faster recovery  /  only 5% gift slowdown"
     primary_color = (.212, .009, .028)
+    jaw_width = 1.10
+    hair_profile = (-.035, .069, .29, -.32, 0, .22, .83)
     hair_color = (.241, .084, .03)
     skin_color = (.69, .347, .184)
     glasses_style = "rectangle"
@@ -300,12 +492,6 @@ class Dennis(PlayableCharacter):
     def modify_carry_penalty(self, penalty):
         return min(penalty, self.carry_speed_penalty)
 
-    def build_hair(self, head):
-        super().build_hair(head)
-        for i in range(-3, 4):
-            lock = oval(head, (.1*i, -.244, .319-.009*i*i+.031*sin(i*4)),
-                        (.088, .154, .211), self.hair, 16)
-            lock.set_r(39 + 23*cos(5*i))
 
     def build_accessories(self, head, body):
         oval(body, (0, .257, .59), (.279, .144, .275), self.trim, 16)

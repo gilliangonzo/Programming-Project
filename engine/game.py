@@ -130,13 +130,13 @@ class Game(ShowBase):
         self.in_settings = False
         self.menus.show("RESULT" if state in ("VICTORY", "GAME_OVER") else state)
         self.hud.live.show() if state == "PLAYING" else self.hud.live.hide()
-        if state in ("MENU", "JUMPSCARE", "GAME_OVER", "VICTORY"):
+        if state in ("MENU", "JUMPSCARE", "ESCAPING", "GAME_OVER", "VICTORY"):
             self.player.hand.node.hide()
         else:
             self.player.hand.node.show()
         if self.interactive:
             props = WindowProperties()
-            props.set_cursor_hidden(state in ("PLAYING", "INTRO", "JUMPSCARE"))
+            props.set_cursor_hidden(state in ("PLAYING", "INTRO", "JUMPSCARE", "ESCAPING"))
             self.win.request_properties(props)
         self.reset_pointer = True
 
@@ -148,6 +148,7 @@ class Game(ShowBase):
         self.round.reset()
         self.transition("MENU")
         self.menu_time = 0
+        self.round.audio.play("ambience_drone", loop=True)
         self.lighting.toggle_flashlight()
         self.winter.show()
         for enemy in self.round.active:
@@ -158,12 +159,13 @@ class Game(ShowBase):
         self.winter.hide()
         self.task_keys.clear()
         self.round.reset()
+        self.round.audio.play("ambience_drone", loop=True)
         self.intro = 0
         self.transition("INTRO")
         self.menus.fade(0)
 
     def replay(self):
-        if self.round.finished or self.state == "PLAYING":
+        if self.state in ("PLAYING", "PAUSED", "INTRO", "ESCAPING", "JUMPSCARE", "VICTORY", "GAME_OVER"):
             self.play()
 
     def toggle_objectives(self):
@@ -204,10 +206,12 @@ class Game(ShowBase):
             self.round.tasks.cancel()
             self.task_keys.clear()
             self.previous = self.state
+            self.round.freeze(True)
             self.transition("PAUSED")
 
     def resume(self):
         if self.state == "PAUSED":
+            self.round.freeze(False)
             self.transition(self.previous)
 
     def toss(self):
@@ -264,6 +268,9 @@ class Game(ShowBase):
         if self.state == "JUMPSCARE":
             self.round.scare.update(self.clock.get_dt())
             return task.cont
+        if self.state == "ESCAPING":
+            self.round.escape.update(self.clock.get_dt())
+            return task.cont
         if self.round.finished:
             return task.cont
         if self.state == "PAUSED":
@@ -278,6 +285,15 @@ class Game(ShowBase):
             self.advance_intro(self.clock.get_dt())
             return task.cont
         dt = max(0, min(self.clock.get_dt(), 0.05))
+        if self.round.hitstop > 0:
+            self.round.hitstop = max(0, self.round.hitstop - dt)
+            if self.round.hitstop <= 1e-8:
+                self.round.hitstop = 0
+                if self.round.yob.visual:
+                    self.round.yob.visual.freeze(False)
+            return task.cont
+        if self.round.punch:
+            self.round.update_punch(dt)
         if self.interactive:
             self.mouse_look()
             down = self.mouseWatcherNode.is_button_down

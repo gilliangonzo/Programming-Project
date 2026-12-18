@@ -1,11 +1,12 @@
 import logging
-from math import dist, sin
+from math import dist, pi, sin
 
 import gltf
 from panda3d.core import NodePath, Vec3
 
 from entities.rig import Rig
 from entities.yob_visual import YobVisual
+from graphics.atmosphere import contact_shadow
 from systems.navigation import Routes, clear_view
 
 
@@ -14,6 +15,7 @@ class Enemy:
     breach_time = 2.4
     reaction = 0
     task_buffer = 0
+    breach_recovery = 0
 
     def __init__(self, floor, models, route, routes=None):
         self.floor = floor
@@ -31,6 +33,7 @@ class Enemy:
                 logging.getLogger(__name__).warning("Enemy model %s unavailable: %s", model, error)
         if not self.node.get_num_children():
             self.rig = Rig(self.node, self.kind == "the_yob")
+        self.shadow = contact_shadow(self.node, self.radius * 1.6, self.radius * 1.25)
         self.waypoints = [
             (i, floor.room_at(p)) for i, p in enumerate(self.route) if floor.room_at(p)
         ]
@@ -51,7 +54,7 @@ class Enemy:
         self.witnessed = False
         self.spotted = self.stun = self.phase = self.lure = 0
         self.obstruction = None
-        self.battering = 0
+        self.battering = self.breach_pause = 0
         self.path = []
         self.replan = 0
         self.shocked = False
@@ -154,12 +157,20 @@ class Enemy:
         self.battering += dt
         if self.battering >= self.breach_time - 1e-8:
             door.force(boss, audio)
+            self.breach_pause = self.breach_recovery
             if boss:
                 player.shake = max(
                     player.shake, 0.23 * max(0, 1 - dist(player.body.get_pos().xy, door.center) / 8)
                 )
             self.obstruction, self.battering = None, 0
         return True
+
+    def movement_speed(self, dt):
+        speed = self.chase_speed() if self.state == "CHASE" else self.walk
+        return speed * 1.12 if self.rage > 0 and self.state in ("SEARCH", "CHASE") else speed
+
+    def footfall(self, player, audio):
+        audio.play(self.sound, self.node)
 
     def update(self, dt, player, zone, noises, audio):
         self.clock += dt
@@ -172,6 +183,9 @@ class Enemy:
             self.recover(dt)
             self.spotted = 0
             self.state, self.search = "SEARCH", 3.5
+            return False
+        if self.breach_pause > 0:
+            self.breach_pause = max(0, self.breach_pause - dt)
             return False
         previously_visible = self.visible
         if dist(pos, point) <= 10 or self.state == "CHASE":
@@ -260,6 +274,7 @@ class Enemy:
             self.path.popleft()
         if not self.path or (tracking and not noticed):
             self.obstruction, self.battering = None, 0
+        speed = self.movement_speed(dt)
         if tracking and not noticed:
             # Face the player during the reaction window instead of rushing a task noise.
             if dist(pos, point) > 0.001:
@@ -269,20 +284,16 @@ class Enemy:
             if self.blocked_door(goal, dt, player, audio):
                 return False
             direction = Vec3(goal[0] - pos[0], goal[1] - pos[1], 0)
-            speed = self.chase_speed() if self.state == "CHASE" else self.walk
-            if self.rage > 0 and self.state in ("SEARCH", "CHASE"):
-                speed *= 1.12
             motion = direction.normalized() * min(direction.length(), speed * dt)
             x, y = self.floor.collision.slide(*pos, 0, motion.x, motion.y, self.height, self.radius)
             self.node.look_at(*goal, 0)
             self.node.set_pos(x, y, 0)
-            self.phase += 3.14159 * dist(pos, (x, y)) / self.stride
-            self.step -= dist(pos, (x, y))
-            if self.step <= 0:
-                audio.play(self.sound, self.node)
-                if self.kind == "the_yob" and dist(pos, point) <= 7:
-                    audio.play("yob_jingle", self.node)
-                self.step = self.stride
+            covered = dist(pos, (x, y))
+            self.phase = (self.phase + pi * covered / self.stride) % (2 * pi)
+            self.step -= covered
+            if covered and self.step <= 0:
+                self.footfall(player, audio)
+                self.step += self.stride
         elif self.state == "INVESTIGATE":
             self.state, self.search = "SEARCH", 3.5
         elif self.state == "SEARCH":
@@ -305,24 +316,60 @@ class Yob(Enemy):
     kind = "the_yob"
     hearing, sight, walk, stride = 1, 8, 1.15, 0.85
     sound = "yob_step"
+    CHASE_SPEED = 4.42
+    breach_time = 2.18
+    breach_recovery = .10
     visual = None
 
     def load_model(self, path):
-        self.visual = YobVisual(path, self.node)
+        self.visual = YobVisual(path, self.node, self.CHASE_SPEED)
 
     def reset(self):
         super().reset()
-        self.attack_remaining = 0
+        self.attack_remaining = self.momentum = 0
+        self.chase_pose = 0
+        self.step = self.stride
         if self.visual:
             self.visual.reset()
 
+    def movement_speed(self, dt):
+        self.momentum = min(.42, self.momentum + dt) if self.state == "CHASE" else 0
+        if self.state == "CHASE":
+            t = self.momentum / .42
+            return self.walk + (self.chase_speed() - self.walk) * t * (2 - t)
+        return super().movement_speed(dt)
+
+    def footfall(self, player, audio):
+        super().footfall(player, audio)
+        distance = dist(self.node.get_pos().xy, player.body.get_pos().xy)
+        if distance <= 7:
+            audio.play("yob_jingle", self.node)
+        if self.state == "CHASE" and distance < 6.5:
+            player.shake = max(player.shake, .095 * (1 - distance / 6.5))
+
     def update(self, dt, player, zone, noises, audio):
-        if not self.visual:
-            return super().update(dt, player, zone, noises, audio)
-        before = self.node.get_pos()
+        before = self.node.get_pos().xy
         stunned = self.stun > 0
         hit = super().update(dt, player, zone, noises, audio)
-        speed = (self.node.get_pos() - before).length() / dt if dt else 0
+        speed = dist(before, self.node.get_pos().xy) / dt if dt else 0
+        if self.state != "CHASE" or stunned or self.breach_pause:
+            self.momentum = 0
+        state = ("chase" if self.state == "CHASE" else "walk") if speed > 0.05 else "idle"
+        reach = max(0, 1 - dist(self.node.get_pos().xy, player.body.get_pos().xy) / 3.5)
+        if not self.visual:
+            if not stunned:
+                lean = (13 + 4 * reach) * min(1, speed / self.CHASE_SPEED) if state == "chase" else 0
+                self.chase_pose += (lean - self.chase_pose) * min(1, 15 * dt)
+                self.rig.body.set_p(-self.chase_pose)
+                if state == "chase":
+                    self.rig.body.set_h(8 * sin(self.phase))
+                    self.rig.body.set_r(7 * sin(self.phase))
+                    self.rig.body.set_z(.036 * sin(self.phase) ** 2)
+                    self.rig.limbs[0].set_p(self.rig.limbs[0].get_p() + 32 * reach)
+                    self.rig.limbs[2].set_p(self.rig.limbs[2].get_p() + 32 * reach)
+                else:
+                    self.rig.body.set_h(0)
+            return hit
         if hit and not self.attack_remaining:
             self.attack_remaining = self.visual.attack_duration
         if stunned:
@@ -331,11 +378,8 @@ class Yob(Enemy):
         elif self.attack_remaining:
             self.animate_attack(dt)
         else:
-            state = ("chase" if self.state == "CHASE" else "walk") if speed > 0.05 else "idle"
-            normal_speed = (
-                self.chase_speed() if state == "chase" and self.visual.clips["chase"] else Yob.walk
-            )
-            self.visual.update(dt, state, self.phase, self.clock, speed, normal_speed)
+            ref = self.visual.reference_speed(state, self.stride)
+            self.visual.update(dt, state, self.phase, self.clock, speed, ref, reach=reach)
         return hit
 
     def animate_attack(self, dt):
@@ -345,4 +389,4 @@ class Yob(Enemy):
             self.attack_remaining = max(0, self.attack_remaining - dt)
 
     def chase_speed(self):
-        return 2.45
+        return self.CHASE_SPEED
