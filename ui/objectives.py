@@ -46,6 +46,9 @@ class Objectives:
         self.reset()
 
     def reset(self):
+        self.tasks = self.game.round.tasks
+        self.stations = sorted(self.tasks.anchors, key=lambda a:a["id"]) if self.tasks.outdoors else sorted(
+            self.tasks.anchors, key=lambda a: ("T2","T1","T3").index(a["id"]))
         character = self.game.player.character
         self.badge.node().set_text(f"{character.name}  \u2022  {character.role}".upper())
         self.expanded = True
@@ -90,7 +93,7 @@ class Objectives:
         self.rows["exit"][0].hide()
         if t.unlocked:
             self.rows["exit"][0].show()
-            self.row("exit", "Escape via Entry Foyer Front Door", z)
+            self.row("exit", "Escape through the north gate" if t.outdoors else "Escape via Entry Foyer Front Door", z)
             z -= 0.064
         for a, count in zip(self.stations, steps):
             done = a["id"] in t.done
@@ -103,5 +106,8 @@ class Objectives:
             text = "Bonus: Cursed Gift Recovered"
         elif gift.carried:
             text = "Bonus: Gift carried \u2014 bring to Foyer"
+        if t.outdoors:
+            recovered = r.gift_recovered or gift.carried or recovered
+            text = "Ledger key secured" if recovered else "Bonus: Gift at NW sleigh"
         self.row("gift", text, z - 0.034, recovered)
         self.background.set_scale(0.91, 1, 0.075 - z)

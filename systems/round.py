@@ -18,9 +18,10 @@ from ui.round import RoundUI
 
 
 class Round:
-    def __init__(self, game, assets):
+    def __init__(self, game, assets, shared=None):
         self.game = game
-        self.audio = Audio(game, assets / "audio")
+        self.outdoors = bool(shared)
+        self.audio = shared.audio if shared else Audio(game, assets / "audio")
         self.noise = Noise()
         self.ornaments = Ornaments(game.floor, self.noise, self.audio)
         self.sabotage = Sabotage(game, self.noise, self.audio)
@@ -34,6 +35,13 @@ class Round:
         origin = (spawn["x"], spawn["y"])
         self.points = [origin, *(point for point in points if point != origin)]
         self.yob = Yob(game.floor, models, self.points)
+        if self.outdoors:
+            from graphics.geometry import oval
+            from world.winter import LAMP
+            self.glint = self.yob.node.attach_new_node("frosted lenses")
+            for side in (-1,1):
+                oval(self.glint,(side*.068,.26,1.55),(.025,.021,.012),LAMP,8)
+            self.glint.hide()
         spec = game.floor.spec
         routes = [
             [(spawn["x"], spawn["y"]), *(points[i] for i in indices)]
@@ -47,7 +55,7 @@ class Round:
         first.on_alarm = second.on_alarm = self.on_alarm
         for i, e in enumerate(self.enemies):
             e.slot = i
-        self.ui = RoundUI(game)
+        self.ui = shared.ui if shared else RoundUI(game)
         self.light = game.lighting.flashlight.node()
         # Panda returns a live color reference. Snapshot it before applying flicker.
         self.color = Vec4(self.light.get_color())
@@ -91,7 +99,12 @@ class Round:
 
     def advance(self, count):
         game = self.game
-        self.stage = game.lighting.stage = count
+        self.stage = count
+        if self.outdoors:
+            if count == 3:
+                self.yob.investigate_alert(tuple(game.player.body.get_pos().xy))
+            return
+        game.lighting.stage = count
         if count == 1 and self.yob not in self.active:
             pos = game.player.body.get_pos().xy
             spawn = self.spawn_point(self.yob, self.points, pos)
@@ -105,7 +118,6 @@ class Round:
             second.node.show()
             self.active.append(second)
         if count == 3:
-            game.yard.root.reparent_to(game.floor.root)
             self.yob.walk = 2.24
             self.yob.hearing = 1.9
             self.warning = 0
@@ -194,6 +206,8 @@ class Round:
         game = self.game
         player = game.player
         self.elapsed += dt
+        if self.outdoors:
+            game.yard.weather(dt, self)
         for timer in ("cooldown", "ghost", "wind", "flash", "toast_time"):
             setattr(player, timer, max(0, getattr(player, timer) - dt))
         if player.flashlight_on and not player.flash:
@@ -210,9 +224,10 @@ class Round:
             self.step -= player.distance
         if self.step < 0:
             self.step += 0.78
-            self.noise.emit_noise(player.body.get_pos(), player.character.modify_noise_radius(player.step_radius))
+            self.noise.emit_noise(player.body.get_pos(), player.character.modify_noise_radius(player.step_radius * (.49 if player.snow else 1)))
             if player.distance and not self.step_delay:
-                self.audio.play("footstep_wood")
+                surface = "stone_step" if self.outdoors else "footstep_wood"
+                self.audio.play("snow_step" if player.snow else surface, volume=.6 if player.snow else 1)
                 self.step_delay = 0.154
         self.ornaments.update(dt, self.active)
         # Let the closer door win when the player is outside an active station.
@@ -240,22 +255,22 @@ class Round:
             self.tap = None
         elif (
             not self.tasks.prompt.startswith("[E]") and not self.sabotage.target
-            and self.gift.nearby(player)
+            and not self.gift_recovered and self.gift.nearby(player)
         ):
             self.tasks.prompt = "[E] TAKE CURSED GIFT"
             if held and not self.held:
                 self.gift.take(player)
         else:
             self.interact_nearby(player, held, door)
-        self.gift.update(dt, player)
+        if not self.gift_recovered:
+            self.gift.update(dt, player)
         for door in game.floor.doors:
             door.update(dt, player, self.active)
         self.held = held
         while self.stage < len(self.tasks.done):
             self.advance(self.stage + 1)
-        if self.stage == 3:
-            game.yard.update(self.elapsed)
-        game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches)
+        if not self.outdoors:
+            game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches)
         self.ui.update(self.tasks, self.sabotage.progress, self.gift.carried)
         game.hud.objectives.update()
         if won:
@@ -333,7 +348,9 @@ class Round:
             light_gain = 2.6 + 1.2 * sin(40 * t)
         self.light.set_color(self.color * light_gain)
         game.lighting.cone.set_color_scale(1, 0.68, 0.34, 0.004 * light_gain)
-        game.floor.decor.track_portraits(game.lighting.flashlight, game.lighting.flashlight_on, dt)
+        if not self.outdoors and self.elapsed >= self.next_portrait:
+            game.floor.decor.track_portraits(game.lighting.flashlight, game.lighting.flashlight_on, 1/14)
+            self.next_portrait = self.elapsed + 1/14
 
     def finish(self, enemy):
         self.finished = True
@@ -342,8 +359,11 @@ class Round:
             self.killer = enemy.kind
             self.scare.start(enemy)
         else:
-            self.gift_recovered = self.gift.recovered(self.game.player)
-            self.escape.start()
+            self.gift_recovered |= self.gift.recovered(self.game.player) or self.gift.carried
+            if self.outdoors:
+                self.game.ending.start()
+            else:
+                self.escape.start()
 
     def result(self, won):
         game = self.game
@@ -354,7 +374,9 @@ class Round:
             game.menus.veil.set_color(0, 0, 0, 1)
 
     def grade(self):
-        tiers = ("C", "B", "A", "S", "S+")
+        if self.gift_recovered:
+            return "S+"
+        tiers = ("C", "B", "A", "S")
         if not self.hits and self.elapsed <= 90:
             tier = 3
         elif not self.hits or self.hits == 1 and self.elapsed <= 120:
@@ -366,7 +388,8 @@ class Round:
     def reset(self):
         self.scare.stop()
         self.escape.stop()
-        self.game.yard.root.detach_node()
+        self.next_portrait = 0
+        self.noise.mask = 1
         self.breath.reset()
         self.hitstop = self.punch = 0
         self.next_decoy = uniform(12, 22)
@@ -403,8 +426,21 @@ class Round:
         game.hud.shade.set_color(0, 0, 0, 1)
         game.hud.notice.node().set_text("")
         game.hud.alpha = 0
-        game.floor.decor.update({}, 0, 0)
-        game.floor.decor.reset_portraits()
+        if self.outdoors:
+            self.glint.hide()
+            game.floor.reset_weather()
+            game.floor.facade.show()
+            game.hud.notice.node().set_text("LEVEL 2   /   THE FROZEN GROUNDS")
+            self.warning = 3.5
+            self.active = [self.yob, self.enemies[1]]
+            game.player.body.set_pos_hpr(4, 2, 0, 90, 0, 0)
+            self.gift_recovered = game.checkpoint
+            if self.gift_recovered:
+                self.gift.root.hide()
+                self.gift.timer = float("inf")
+        else:
+            game.floor.decor.update({}, 0, 0)
+            game.floor.decor.reset_portraits()
         game.lighting.reset_atmosphere()
         game.lighting.update(0, 0)
         game.camera.set_pos_hpr(0, 0, 0, 0, 0, 0)

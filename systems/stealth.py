@@ -34,6 +34,7 @@ class NoiseEvent(tuple):
 class Noise:
     def __init__(self):
         self.events = []
+        self.mask = 1
 
     def traversal(self, dt, player, hazards, audio):
         if player.scrape or player.landed:
@@ -42,5 +43,7 @@ class Noise:
         hazards.update(dt, player, self, audio)
 
     def emit_noise(self, pos, radius, *, kind=None):
+        if kind is None:
+            radius *= self.mask
         if radius > 0:
             self.events.append(NoiseEvent((pos[0], pos[1]), radius, kind))

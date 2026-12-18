@@ -13,6 +13,9 @@ class Tasks:
 
     def __init__(self, floor, noise, audio):
         self.floor, self.noise, self.audio = floor, noise, audio
+        self.outdoors = getattr(floor, "outdoors", False)
+        if self.outdoors:
+            self.PROMPTS = {"T1":"HOLD TO PRY CHAIN","T2":"PRIME GENERATOR","T3":"HOLD TO CRANK"}
         self.anchors = floor.spec["task_anchors"]
         self.sources = {}
         for anchor in self.anchors:
@@ -35,7 +38,7 @@ class Tasks:
         self.splice_zone = adjusted(Tasks.SPLICE_ZONE)
 
     def reset(self):
-        if self.unlocked:
+        if self.unlocked and not self.outdoors:
             box = self.floor.exit_bounds
             self.floor.collision.add_box(box.center, box.size)
             self.floor.exit_panel.show()
@@ -62,8 +65,11 @@ class Tasks:
         return 1 - abs(self.phase % 2 - 1)
 
     def unlock(self, point):
-        self.floor.collision.remove_box(self.floor.exit_bounds)
-        self.floor.exit_panel.hide()
+        if self.outdoors:
+            self.audio.play("door_creak")
+        else:
+            self.floor.collision.remove_box(self.floor.exit_bounds)
+            self.floor.exit_panel.hide()
         self.unlocked = True
         self.noise.emit_noise(point, 40)
         self.audio.play("exit_alarm", loop=True)
@@ -88,6 +94,7 @@ class Tasks:
                 a["id"]
                 for a in self.anchors
                 if a["id"] not in self.done
+                and (not self.outdoors or a["id"] != "T3" or len(self.done) == 2)
                 and dist(point, (a["x"], a["y"])) <= reach
                 and clear_view(
                     self.floor.collision.bounds,
@@ -120,6 +127,9 @@ class Tasks:
         self.held = held
         self.spark = max(0, self.spark - dt)
         if self.unlocked:
+            if self.outdoors:
+                self.prompt = "Run to the north iron gate!"
+                return dist(point, self.exit) < 1.45
             self.prompt = "Front exit open   /   Return to Grand Entry Foyer"
             return dist(point, self.exit) < 0.65
 

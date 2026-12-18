@@ -48,6 +48,7 @@ class Player:
         self.view.set_pos_hpr(0, 0, self.eye, 0, 0, 0)
         self.hp = 2
         self.burst = self.safe_time = 0
+        self.snow = False
         self.charge = 1.0
         self.cooldown = self.ghost = self.flash = self.wind = self.toast_time = 0
         self.power_pitch = False
@@ -218,6 +219,8 @@ class Player:
             )
             if self.wind > 5.15 and forward > 0:
                 speed *= 1 + .35 * (self.wind - 5.15) / .85
+            if self.snow:
+                speed *= .83
             if self.recovery:
                 speed *= 0.78
             if self.burst > 0:

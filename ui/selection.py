@@ -15,10 +15,12 @@ class Selection:
     def __init__(self, game):
         self.game = game
         self.stage = None
+        self.level = 1
         menu = game.menus
         page = menu.page("SELECT")
         menu.text(page, "CHOOSE YOUR CHARACTER", -1.47, .768, .088, BONE, 2)
         menu.rule(page, -1.46, .693, 1.43)
+        self.level_button = menu.button(page, "LEVEL 1   /   ESTATE", -.81, .563, self.cycle_level, .046)
         self.highlight = card(page, "choice", (-1.48, -1.465, -.022, .06), CRIMSON)
         for i, cls in enumerate(CHARACTER_CLASSES):
             menu.button(page, cls.name, -1.396, .536 - i * .114, partial(self.select, i), .069)
@@ -41,17 +43,21 @@ class Selection:
         for key, step in (("a", -1), ("arrow_left", -1), ("d", 1), ("arrow_right", 1)):
             game.accept(key, self.cycle, [step])
 
+    def cycle_level(self):
+        self.level = 3-self.level
+        self.level_button["text"] = "LEVEL 2   /   GROUNDS" if self.level == 2 else "LEVEL 1   /   ESTATE"
+
     def open(self):
         self.close()
         g = self.game
         g.menus.show("SELECT")
         self.stage = g.camera.attach_new_node("character-stage")
-        self.stage.set_pos(.76, 2.94, -.805)
+        self.stage.set_pos(.76, 3.22, -.88)
         self.stage.set_light_off(4)
         self.stage.set_fog_off(4)
         for light, color, angles in (
-            (AmbientLight("fill"), (.34, .37, .46), (0, 0, 0)),
-            (DirectionalLight("warm key"), (2.65, 2.21, 1.84), (-32, -32, 0)),
+            (AmbientLight("fill"), (.14, .17, .24), (0, 0, 0)),
+            (DirectionalLight("warm key"), (2.04, 1.84, 1.61), (-48, -37, 0)),
             (DirectionalLight("ice rim"), (1.25, 1.93, 3.4), (142, -22, 0)),
         ):
             light.set_color((*color, 1))
@@ -129,4 +135,4 @@ class Selection:
         self.game.settings["selected_character"] = self.character.name
         save(self.game.settings_path, self.game.settings)
         self.character.apply_to_player(self.game.player)
-        self.game.play(arrival=True)
+        self.game.play(arrival=True, level=self.level)

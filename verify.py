@@ -263,7 +263,7 @@ def check_traversal(g, counts):
     base = counts()
     wire = r.sabotage
     door = f.doors[0]
-    assert len(f.doors) == 12
+    assert len(f.doors) == 18
     assert all(pt in r.yob.routes.links for pt in (d.center for d in f.doors))
 
     def move(sprint=False, low=False, forward=1, **keys):
@@ -425,10 +425,10 @@ def check_mansion(g):
     start = (spawn["x"], spawn["y"])
     grid = Routes(f.collision, start, 0.95, p.radius)
     assert "wardrobe" in f.models and "table" in f.models
-    assert len(f.tiles) == 49
+    assert len(f.tiles) == 72
     assert len(f.collision.bounds) == len(set(f.collision.bounds))
     assert len(f.doors) - len(f.batches) + 1 >= 2
-    assert len(f.batches) == 7
+    assert len(f.batches) == 9
     assert len({d.center for d in f.doors}) == len(f.doors)
     for room, batch in f.batches.items():
         assert (
@@ -512,19 +512,43 @@ def check_mansion(g):
     print("PASS: all table approaches, wardrobe, slide and crouch, flashlight and enemy visibility")
 
 
-def finish_yard(g):
-    assert g.state == "YARD"
-    p = g.player
+def finish_yard(g, skip=None):
+    assert g.state == "PLAYING" and g.level == 2 and not g.house.root.get_parent()
+    p, r = g.player, g.round
     assert p.collision is g.yard.collision
     g.messenger.send("escape")
     assert g.state == "PAUSED"
     g.messenger.send("escape")
-    assert g.state == "YARD"
-    for _ in range(240):
-        p.move(.04, 0, 1, sprint=False, crouch=False)
-        g.update_yard(.04)
-        if g.state == "VICTORY":
-            break
+    assert g.state == "PLAYING"
+    p.body.set_pos(-32,6,0)
+    r.tasks.update(.05,p,True)
+    assert not r.tasks.active
+    for index, (task, x, y) in enumerate(
+        [(a["id"], a["x"], a["y"]) for a in r.tasks.anchors], 1
+    ):
+        p.body.set_pos(x, y, 0)
+        r.tasks.update(0.05, p, False)
+        if task == "T2":
+            r.tasks.update(0.05, p, True, keys=(1, 2, 3))
+        else:
+            for _ in range(3):
+                for _ in range(11):
+                    r.tasks.update(0.05, p, True)
+                r.tasks.update(0.05, p, True, keys=("space",) if task == "T3" else ())
+                if task == "T1":
+                    r.tasks.update(0, p, False)
+        r.update(0.05, False)
+        assert r.stage == index
+    assert r.tasks.unlocked
+    p.body.set_pos(-35.4,2,0)
+    r.update(.01,False)
+    assert g.state == "ENDING"
+    g.ending.update(5)
+    g.graphicsEngine.render_frame()
+    if skip:
+        g.messenger.send(skip)
+    else:
+        g.ending.update(2)
     assert g.state == "VICTORY"
 
 
@@ -615,12 +639,13 @@ def check_horror(g):
     p.body.set_pos(8.45, 2, 0)
     update(False)
     assert g.state == "ESCAPING"
-    r.escape.update(1.5)
+    r.escape.update(8.5)
     finish_yard(g)
     assert g.state == "VICTORY" and r.gift_recovered and r.grade() == "S+"
     assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT RECOVERED"
     g.messenger.send("r")
-    g.advance_intro(3)
+    assert g.level == 2
+    g.play()
     assert checklist.expanded and "0/3" in checklist.title.node().get_text()
     assert checklist.rows["exit"][0].is_hidden() and checklist.rows["gift"][2].is_hidden()
     print("PASS: Tab checklist, switch count, escape, gift carriage, delivery and retry")
@@ -736,7 +761,7 @@ def check_characters(g):
         assert type(selection.character) is cls
         model = c.load_or_build_model(g.loader)
         low, high = model.get_tight_bounds()
-        assert abs(low.z) < 1e-5 and abs(high.z - 1.55) < 1e-5
+        assert abs(low.z) < 1e-5 and abs(high.z - 1.72) < 1e-5
         assert model.find_all_matches("**/+GeomNode")
         if not c.glb_path.exists():
             assert not model.find("**/hair/**/oval*")
@@ -905,13 +930,13 @@ def check_chase_and_polish(g, counts):
         assert dist(r.escape.hinge.get_pos(g.floor.root).xy, r.tasks.exit) < .71
         start_x = g.camera.get_x(g.floor.root)
         elapsed, position = r.elapsed, p.body.get_pos()
-        r.escape.update(.7)
+        r.escape.update(2.35)
         g.graphicsEngine.render_frame()
         assert r.elapsed == elapsed and p.body.get_pos() == position
         assert r.escape.hinge.get_h() > 90 and not g.camera.get_transform().is_identity()
-        assert min(start_x, r.tasks.exit[0]) - .1 < g.camera.get_x(g.floor.root) < 9.5
+        assert r.tasks.exit[0] - 1.1 < g.camera.get_x(g.floor.root) < 9.5
         if interrupt == "complete":
-            r.escape.update(.8)
+            r.escape.update(6.15)
             finish_yard(g)
             assert g.state == "VICTORY" and not r.audio.loop_keys
             assert g.menus.stats[1].node().get_text() == f"{p.character.name} / {p.character.role}"
@@ -924,7 +949,9 @@ def check_chase_and_polish(g, counts):
         else:
             g.messenger.send("r")
         assert g.state == "PLAYING"
-        g.advance_intro(3)
+        if interrupt == "complete":
+            assert g.level == 2
+            g.play()
         assert counts() == baseline and not r.escape.stage and not r.breath.root.get_parent()
         assert g.floor.exit_panel.get_parent() == g.floor.root and not g.floor.exit_panel.is_hidden()
         assert dist(g.floor.exit_panel.get_pos(g.floor.root).xy, r.tasks.exit) < 1e-5
@@ -945,7 +972,7 @@ def check_arrival_and_skills(g, counts):
     assert yard.snow.get_parent() == yard.root
     for dx, dy in ((30, 0), (-30, 0), (0, 30), (0, -30)):
         x, y = yard.collision.slide(0, 2, 0, dx, dy, p.eye, p.radius)
-        assert -12 < x < 8 and -6 < y < 10
+        assert -36 < x < 8 and -20 < y < 24
     reports = set()
     for cls in CHARACTER_CLASSES:
         assert "activate_ability" in cls.__dict__
@@ -963,13 +990,13 @@ def check_arrival_and_skills(g, counts):
             if key:
                 g.messenger.send(key)
             else:
-                for t in (1.3, 2.9, 3.85, 4.8, 5.7):
+                for t in (1.3, 5, 6.65, 9, 12.2):
                     g.advance_intro(t - g.arrival.elapsed)
                     assert r.elapsed == 0 and p.hp == 2 and all(e.clock == 0 for e in r.enemies)
                     assert g.state == "INTRO"
-                    if t == 2.9:
+                    if t == 5:
                         assert abs(g.arrival.hinge.get_h()) > 90
-                    if t == 4.8:
+                    if t == 9:
                         assert not r.yob.node.is_hidden()
                         g.graphicsEngine.render_frame()
                 g.advance_intro(.31)
@@ -1034,6 +1061,91 @@ def check_arrival_and_skills(g, counts):
     assert len(reports) == 10
     CHARACTER_CLASSES[0]().apply_to_player(p)
     print("PASS: enclosed yard, 4 arrival beats, both skips, 5 abilities, cooldown pause/reset, posters and reports")
+
+
+def audit_campaign(g):
+    from systems.navigation import Routes
+    from systems.ledger import PAGES
+
+    def vertices(path):
+        return path.node().get_geom(0).get_vertex_data().get_num_rows()
+
+    assert vertices(g.yard.snow) == 120 and vertices(g.lighting.dust) == 60
+    for level in (1, 2):
+        g.play(level=level)
+        r, p, f = g.round, g.player, g.floor
+        spec = f.spec
+        grid = Routes(f.collision, tuple(p.body.get_pos().xy), 1.75, p.radius)
+        if level == 1:
+            assert len(spec["props"]) == 19 and len(spec["hide_zones"]) == 5
+            assert len(spec["rooms"]) == 9 and len(f.tiles) == 72
+        for i, (area, pos, title, _) in enumerate(PAGES):
+            if area != level:
+                continue
+            p.body.set_pos(*grid.nearest(pos[:2]), 0)
+            g.messenger.send("e")
+            assert g.state == "NOTE" and g.ledger.title.node().get_text() == title, pos
+            g.messenger.send("e-up")
+            g.messenger.send("escape" if i % 2 else "e")
+            g.messenger.send("e-up")
+            assert g.state == "PLAYING" and not g.ledger.opened
+        if level == 2:
+            for entry in [spec["yob_spawn"], *spec["gingerbread_spawns"],
+                          *spec["patrol_waypoints"], *spec["task_anchors"]]:
+                assert (entry["x"], entry["y"]) in grid.links, entry
+            for x,y,*_ in [*spec["wire_kits"], *spec["ornaments"], spec["cursed_gift"], r.tasks.exit]:
+                assert (x,y) in grid.links, (x,y)
+            for x,y in spec["hiding"]:
+                assert (x,y) in grid.links, (x,y)
+                assert f.hiding.is_hidden((x,y,0), crouched=True, flashlight_on=False)
+                r.yob.node.set_pos_hpr(x,y-1,0,0,0,0)
+                assert not r.yob.sees((x,y),.85,False,True)
+            print("PASS: five ledger pages, outdoor flood fill",len(grid.links),"samples, four shelters")
+            r.finish(r.yob)
+            r.scare.update(2)
+            assert g.state == "GAME_OVER"
+            g.messenger.send("r")
+            assert g.level == 2 and not r.tasks.done and not g.house.root.get_parent()
+        g.replay()
+        if level == 2:
+            assert 28 <= f.next_storm <= 38
+            f.time = f.next_storm
+            f.weather(.01, r)
+            assert r.noise.mask < 1 and r.yob.vision == .7
+        g.messenger.send("f3")
+        mode = g.clock.get_mode()
+        g.clock.set_mode(ClockObject.M_non_real_time)
+        g.clock.set_dt(1/120)
+        try:
+            for _ in range(24):
+                g.taskMgr.step()
+            assert "FPS" in g.stats.node().get_text()
+            g.messenger.send("f3")
+            frames, updates = [], []
+            for _ in range(300):
+                start = perf_counter()
+                g.taskMgr.step()
+                frames.append((perf_counter()-start)*1000)
+                updates.append(g.last_task_ms)
+            ms = sum(frames)/len(frames)
+        finally:
+            g.clock.set_mode(mode)
+        static = [f.static] if level == 2 else [f.visuals, *f.batches.values(), g.details.root]
+        geoms = sum(n.node().get_num_geoms() for root in static
+                    for n in root.find_all_matches("**/+GeomNode"))
+        assert g.lighting.active_count() <= 4 and g.state == "PLAYING"
+        print(f"L{level}: {1000/ms:.1f} FPS {ms:.2f} ms, P95 {sorted(frames)[284]:.2f} ms, Python {sum(updates)/len(updates):.2f} ms, "
+              f"{geoms} static Geoms, {len(g.lighting.nearest)} pooled points, "
+              f"{g.lighting.active_count()} lights")
+        if level == 2:
+            f.weather(8,r)
+            assert not f.storm and r.yob.vision == 1
+    for key in ("space", "escape"):
+        g.play()
+        g.round.finish(None)
+        g.messenger.send(key)
+        finish_yard(g, key)
+    print("PASS: outdoor death/retry, whiteout recovery, both skips, 60 dust and 120 snow")
 
 
 def verify(g):
@@ -1134,12 +1246,12 @@ def verify(g):
     check_arrival_and_skills(g, counts)
     g.menus.buttons[0]["command"]()
     g.selection.start()
-    assert g.winter.root.is_hidden() and not f.root.is_hidden()
+    assert g.winter.root.is_hidden() and f.root.is_hidden() and g.yard.root.get_parent()
     assert g.render.find("**/winter-title").is_empty()
     assert g.winter.snow.is_hidden() and all(flame.is_hidden() for flame in g.winter.flames)
     print("PASS: title, help, settings persistence, menu scene hidden on Play")
-    g.advance_intro(5.9)
-    assert g.state == "INTRO"
+    g.advance_intro(12.4)
+    assert g.state == "INTRO" and not f.root.is_hidden() and not g.yard.root.get_parent()
     g.advance_intro(0.1)
     assert g.state == "PLAYING"
     g.toggle_pause()
@@ -1300,7 +1412,7 @@ def verify(g):
             p.body.set_pos(8.45, 2, 0)
             r.update(0.01, False)
             assert r.finished and g.state == "ESCAPING"
-            r.escape.update(1.5)
+            r.escape.update(8.5)
             finish_yard(g)
         assert g.state == ("GAME_OVER" if cycle % 2 else "VICTORY")
         g.lighting.toggle_flashlight()
@@ -1324,13 +1436,31 @@ if __name__ == "__main__":
     check_assets()
     load_prc_file_data("verify", "audio-library-name null\nsync-video false")
     temp = TemporaryDirectory()
-    game = Game(
-        Path(__file__).resolve().parent,
-        window_type="offscreen",
-        settings_path=Path(temp.name) / "user_settings.json",
-    )
+    from unittest.mock import patch
+    from graphics import geometry
+
+    finish = geometry.finish
+    pieces = 0
+
+    def count_piece(parent, name, *args, **kwargs):
+        global pieces
+        if name != "ceiling" and any(node.name in ("architecture", "holiday details")
+                                     for node in parent.get_ancestors()):
+            pieces += 1
+        return finish(parent, name, *args, **kwargs)
+
+    with patch.object(geometry, "finish", count_piece):
+        game = Game(
+            Path(__file__).resolve().parent,
+            window_type="offscreen",
+            settings_path=Path(temp.name) / "user_settings.json",
+        )
+    print(f"L1 static prop/trim pieces before batching: {pieces} (previously 812)")
+    if all(m in game.house.models for m in ("wall", "floor", "doorway")):
+        assert pieces >= 2000
     try:
         verify(game)
+        audit_campaign(game)
     finally:
         game.destroy()
         temp.cleanup()

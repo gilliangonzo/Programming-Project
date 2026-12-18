@@ -10,6 +10,7 @@ from graphics.textures import surfaces
 from systems.stealth import Hiding
 from world.collision import CollisionWorld
 from world.dressing import Dressing
+from world.estate import finish_rooms, trim
 from world.model_fit import fit_module
 from world.traversal import Hazards, Hinge
 
@@ -73,6 +74,7 @@ class Floor:
         self.build_architecture()
         self.build_furniture()
         self.decor.rooms()
+        finish_rooms(self)
         self.doors = [
             Hinge(self, d) for d in self.spec["doorways"] if "outside" not in d["connects"]
         ]
@@ -167,7 +169,9 @@ class Floor:
         module = "doorway" if door else "wall"
         imported = self.place_model(module, x, y, z, 90 if north_south else 0, parent=batch)
 
-        if not imported:
+        if imported:
+            trim(self, x, y, north_south, door)
+        else:
             self.decor.trim(x, y, north_south, door)
 
         def segment(name, offset, width, bottom, height, *, material="wall", draw=not imported):

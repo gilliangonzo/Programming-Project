@@ -71,10 +71,10 @@ class Menus:
         help_page = self.panel("HELP", "How to play")
         for i, line in enumerate((
             "Restore the breaker, vent the oven and splice",
-            "the tree lights. Escape through the front door.",
+            "the tree lights. Outside, power the north gate.",
             "Crouch under tables with your flashlight off.",
             "Hold E at a doorway to rig a fairy-light snare.",
-            "Bring the pantry gift to the foyer for a bonus.",
+            "E reads notes. Recover the gift for the ledger.",
         )):
             self.text(help_page, line, 0.144, 0.478 - i * 0.068, 0.046)
         self.rule(help_page, 0.14, 0.126, 1.27)
@@ -96,22 +96,21 @@ class Menus:
             (
                 ("RESUME", g.resume),
                 ("SETTINGS", g.settings_page),
-                ("RESTART RUN", g.play),
+                ("RETRY LEVEL", g.replay),
                 ("MAIN MENU", g.main_menu),
             )
         ):
             self.button(pause, name, -1.16, 0.2 - i * 0.16, fn)
         self.controls(pause)
-        self.gate_hint = self.text(self.root, "Reach the iron gate", 0, -.78, .061, BONE, 1,
-                                    TextNode.A_center)
         intro = self.page("INTRO")
+        self.strip = card(intro,"caption strip",(-1.61,1.61,-.75,-.49),(.012,.009,.014,.81))
         self.skip = self.text(intro, "[SPACE]  SKIP", 1.45, -.84, .042, GOLD, align=TextNode.A_right)
         self.objective = self.text(
             intro,
             "Restore power. Stay unheard. Reach the front door.",
             0,
-            -0.55,
-            0.063,
+            -0.62,
+            0.051,
             BONE,
             1,
             TextNode.A_center,
@@ -133,7 +132,7 @@ class Menus:
             self.text(result, label, -1.16, z, .041, GRAY)
             self.stats.append(self.text(result, "", .31, z, .046, BONE, 0, TextNode.A_right))
         self.rule(result, -1.16, -.299, 2.26)
-        self.button(result, "PLAY AGAIN", -1.16, -.49, g.play)
+        self.button(result, "RETRY LEVEL", -1.16, -.49, g.replay)
         self.button(result, "MAIN MENU", .37, -.49, g.main_menu)
         settings = self.panel("SETTINGS", "Settings")
         for i, (key, label) in enumerate((
@@ -164,8 +163,10 @@ class Menus:
         self.fullscreen = self.button(settings, "OFF", 1.27, -0.336, partial(self.toggle, "fullscreen"), 0.048)
         self.text(settings, "FPS counter", 0.14, -0.466, 0.048)
         self.fps = self.button(settings, "OFF", 1.27, -0.466, self.toggle, 0.048)
+        self.text(settings,"Frame pacing",.14,-.572,.043)
+        self.pacing = self.button(settings,"",.94,-.572,self.cycle_pacing,.043)
         self.sync()
-        self.rule(settings, 0.14, -0.563, 1.27)
+        self.rule(settings, 0.14, -0.62, 1.27)
         self.button(settings, "APPLY", 0.16, -0.704, g.apply_settings, 0.054)
         self.button(settings, "BACK", 1.25, -0.704, g.close_settings, 0.054)
 
@@ -283,6 +284,8 @@ class Menus:
         )
 
     def show(self, key):
+        if key in ("ESCAPING", "ENDING"):
+            key = "INTRO"
         self.focus = None
         home = self.game.state == "MENU"
         for k, page in self.pages.items():
@@ -295,12 +298,13 @@ class Menus:
             self.veil.show()
             self.veil.set_color(0.009, 0.009, 0.014, {"INTRO": 1, "PAUSED": .54, "ESCAPING": 0}.get(key, .84))
 
-    def fade(self, t):
-        self.veil.set_color(0, 0, 0, 1 - t * t * (3 - 2 * t))
-        self.objective.set_alpha_scale(min(1, (1 - t) * 5))
+    def caption(self, line, alpha=1):
+        self.objective.node().set_text(line)
+        self.objective.set_alpha_scale(alpha)
+        self.strip.set_alpha_scale(alpha)
 
     def summary(self, r, won):
-        self.title.node().set_text("Escaped" if won else "Game over")
+        self.title.node().set_text(("The Ledger of 1984" if r.gift_recovered else "Escaped") if won else "Game over")
         self.grade.node().set_text(r.grade() if won else "")
         self.grade_label.show() if won else self.grade_label.hide()
         self.gift_bonus.node().set_text(
@@ -345,7 +349,13 @@ class Menus:
         self.game.change(key, not self.game.settings[key])
         self.sync()
 
+    def cycle_pacing(self):
+        modes = ("60 FPS", "UNCAPPED", "V-SYNC")
+        self.game.change("frame_mode", modes[(modes.index(self.game.settings["frame_mode"])+1)%3])
+        self.sync()
+
     def sync(self):
+        self.pacing["text"] = self.game.settings["frame_mode"]
         for name, button in self.options.items():
             button["text0_fg"] = RED if name == self.game.settings["quality"] else GRAY
         self.fullscreen["text"] = "ON" if self.game.settings["fullscreen"] else "OFF"

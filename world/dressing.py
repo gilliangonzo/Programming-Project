@@ -30,6 +30,7 @@ class Dressing:
         self.tree = []
         self.fuses = []
         self.embers = []
+        self.halos = []
         self.portraits = []
 
     def trim(self, x, y, vertical, door):
@@ -342,5 +343,7 @@ class Dressing:
             lit = i < steady or sin(t * 5 + i * 17) + sin(t * 3 + i) > 0.12
             if lit == lamp.is_hidden():
                 lamp.show() if lit else lamp.hide()
+        for i, halo in enumerate(self.halos):
+            halo.set_scale(.24 + .032*sin(15*t+i) + .019*sin(23*t-i))
         for i, ember in enumerate(self.embers):
             ember.set_sz(0.107 + 0.042 * sin(9 * t + i) + 0.025 * sin(17 * t + 3 * i))

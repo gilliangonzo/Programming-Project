@@ -72,12 +72,11 @@ def flashlight_dust(scene, floor):
     data = GeomVertexData("dust-motes", GeomVertexFormat.get_v3(), Geom.UH_static)
     positions = GeomVertexWriter(data, "vertex")
     points = GeomPoints(Geom.UH_static)
-    for x, y in sorted(floor.tiles):
-        for _ in range(12):
-            positions.add_data3(
-                (x + rng.random()) * size, (y + rng.random()) * size, rng.uniform(0.3, 2.3)
-            )
-            points.add_vertex(positions.get_write_row() - 1)
+    for x, y in rng.sample(sorted(floor.tiles), min(60,len(floor.tiles))):
+        positions.add_data3(
+            (x + rng.random()) * size, (y + rng.random()) * size, rng.uniform(0.3, 2.3)
+        )
+        points.add_vertex(positions.get_write_row() - 1)
     points.close_primitive()
     geometry = Geom(data)
     geometry.add_primitive(points)
@@ -162,6 +161,7 @@ def beam(parent, pos, length, radius, alpha):
 
 class Lighting:
     def __init__(self, base, player, props):
+        self.base = base
         self.scene = base.render
         self.player = player
         # ButtonThrower can include modifiers when the window regains focus.
@@ -172,7 +172,7 @@ class Lighting:
             enable_shadows=True,
             enable_fog=True,
             exposure=0.72,
-            max_lights=6,
+            max_lights=4,
             use_normal_maps=True,
             msaa_samples=base.preset[1],
         )
@@ -231,6 +231,7 @@ class Lighting:
         self.light_paths.append(security)
         self.warm_lights.append((security.node(), (0.87, 0.025, 0.015), 1.5))
         palettes = {
+            "glass": (.53,1.1,2.1), "trophy": (1.3,.48,.19),
             "entry": (.89, 1.29, 2.04), "pantry": (.48, .83, 1.39),
             "gallery": (1.39, .79, .38), "pendant": (2.51, .28, .16),
             "bakery": (3, 1.46, .44), "parlor": (2.84, 1.15, .38),
@@ -244,7 +245,10 @@ class Lighting:
             path.set_pos(*pos)
             self.light_paths.append(path)
             self.warm_lights.append((light, color, len(self.warm_lights)))
+        self.extra = 0
         self.nearest = set()
+        self.outside = False
+        self.next_lights = 0
         self.last_position = None
         self.elapsed = 0.0
         self.update(0, 0)
@@ -275,17 +279,35 @@ class Lighting:
             self.scene.clear_light(self.flashlight)
 
     def reset_atmosphere(self):
-        self.elapsed = 0
+        self.elapsed = self.next_lights = 0
         self.fog.set_mode(Fog.M_exponential_squared)
         self.fog.set_exp_density(0.028)
         self.scene.set_fog(self.fog)
 
+    def reserve(self, count):
+        """Make space for temporary cinematic and discharge lights immediately."""
+        if self.extra == count:
+            return
+        self.extra = count
+        self.last_position = None
+        self.update(0, 0)
+
+    def active_count(self):
+        if self.base.state == 'MENU':
+            return 4
+        if self.base.state == 'JUMPSCARE':
+            return 2
+        if self.outside:
+            return 2 + int(self.flashlight_on)
+        return 1 + int(self.flashlight_on) + len(self.nearest) + self.extra
+
     def update(self, dt, motion):
         pos = self.player.body.get_pos()
-        if self.last_position is None or (pos - self.last_position).length_squared() > 0.25:
+        if self.last_position is None or self.elapsed >= self.next_lights:
+            self.next_lights = self.elapsed + .2
             self.last_position = pos
             nearest = set(
-                sorted(self.light_paths, key=lambda n: (n.get_pos() - pos).length_squared())[:3]
+                sorted([] if self.outside else self.light_paths, key=lambda n: (n.get_pos() - pos).length_squared())[:min(2,3-int(self.flashlight_on)-self.extra)]
             )
             for node in self.nearest - nearest:
                 self.scene.clear_light(node)
@@ -295,6 +317,8 @@ class Lighting:
         self.elapsed += dt
         t = self.elapsed
         self.flashlight.set_hpr(sin(t * 7) * 1.6 * motion, -2 + sin(t * 13) * 0.9 * motion, 0)
+        if self.outside:
+            return
         if self.flashlight_on:
             self.dust.set_shader_input("elapsed", t)
             self.dust.set_shader_input("beamOrigin", self.flashlight.get_pos(self.scene))

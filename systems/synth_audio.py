@@ -30,6 +30,9 @@ DURATIONS = {
     "yob_jingle": 0.42,
     "gingerbread_screech": 0.65,
     "steam_vent": 0.73,
+    "snow_step": .45,
+    "stone_step": .26,
+    "gate_grind": 2.6,
     "night_wind": 2.3,
     "distant_sleigh": 1.4,
 }
@@ -139,6 +142,14 @@ def synth(name):
         sweep = tone(780 + 880 * t - 2400 * t**2 + 9 * tone(32))
         s = np.tanh(sweep + 0.6 * tone(1510 + 300 * t) + 0.35 * noise)
         s *= (1 - np.exp(-t * 150)) * np.exp(-t * 3.4)
+    elif name == "stone_step":
+        s = (.57*noise + tone(154) + .39*tone(512))*env(42) + .25*noise*env(49,.06)
+    elif name == "gate_grind":
+        scrape = np.convolve(noise, np.ones(7)/7, mode="same")
+        s = (scrape + .16*tone(89) + .09*tone(347 + .9*t)) * (.7+.24*tone(6))
+        s *= np.sin(np.pi*t/t[-1])
+    elif name == "snow_step":
+        s = np.convolve(noise, np.ones(11)/11, mode="same") * (env(19) + .4*env(26,.09))
     elif name == "night_wind":
         frequencies = np.fft.rfftfreq(len(t), 1 / RATE)
         band = np.exp(-((frequencies - 360) / 540) ** 2)

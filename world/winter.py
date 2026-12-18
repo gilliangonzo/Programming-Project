@@ -1,15 +1,20 @@
 """Front grounds and small story props. All positions are in floor coordinates."""
 
+import json
+from pathlib import Path
 from math import cos, pi, sin
 from random import Random
 
 import gltf
 from panda3d.core import AmbientLight, BitMask32, DirectionalLight, Fog, NodePath, PointLight, TextNode, Vec3
 
-from entities.characters import CHARACTER_CLASSES, _smooth_mesh
+from entities.characters import CHARACTER_CLASSES, _smooth_mesh, _build_swept_tube
 from graphics.atmosphere import soft_card
 from graphics.geometry import box_mesh as box, oval, rod, surface, turn
 from world.collision import CollisionWorld
+from systems.stealth import Hiding
+from world.traversal import Hazards
+from world.estate import STONE
 from world.dressing import coal, cream, fir, gold, red
 
 SNOW = surface("Blue snow", (.68, .81, .96), .92)
@@ -34,17 +39,29 @@ def lettering(parent, text, pos, size, color=(.07, .022, .013, 1)):
 
 def ground(x, y):
     if x >= 4.8 and abs(y - 2) < 2.25:
-        return min(0, -.42 + .14 * int((x - 4.8) / .4))
-    bank = min(1, max(0, abs(y - 2) - 5, min(-x - 9, abs(y - 2) - 1.4)))
-    return -.42 + bank * (.47 + .15 * sin(x * 1.7) + .09 * cos(3 * y))
+        return 0
+    bank = min(1, max(0, abs(y - 2) - 19, min(-x - 33, abs(y - 2) - 2)))
+    return bank * (.47 + .15 * sin(x * 1.7) + .09 * cos(3 * y))
+
+
+def packed(x, y):
+    return abs(y-2) < 1.36 or abs(x+14) < 1.26 or abs(x+32)<1.25 and 1<y<8
 
 
 class Yard:
     def __init__(self, game, directory):
         self.game = game
         self.root = NodePath("front-yard")
-        self.root.hide(BitMask32.bit(2))
+        self.spec = json.loads(Path(__file__).with_name("level2_grounds.json").read_text())
+        self.hiding = Hiding(self.root)
+        self.doors = []
+        self.surfaces = game.floor.surfaces
+        self.visuals = self.root
+        self.hazards = Hazards(self)
+        self.storm = 0
+        self.outdoors = True
         self.collision = CollisionWorld(self.root)
+        self.collision.route_step = .5
         self.models = {}
         for name in ("snowy_pine", "porch_lantern", "iron_gate", "crashed_sleigh"):
             file = directory / (name + ".glb")
@@ -58,36 +75,51 @@ class Yard:
                     print(f"Using procedural {name}: {exc}")
         self.wood = game.floor.surfaces["wood"]
         self.static = self.root.attach_new_node("grounds")
-        self.terrain()
-        self.enclosure()
-        self.porch()
-        self.scenery()
-        self.static.flatten_strong()
+        grounds = self.static
+        for build in (self.terrain, self.enclosure, self.porch, self.scenery, self.landmarks):
+            self.static = grounds.attach_new_node(build.__name__)
+            build()
+            self.static.clear_model_nodes()
+            self.static.flatten_strong()
+        self.static = grounds
+        self.watcher = self.root.attach_new_node("upper window")
+        oval(self.watcher,(7.53,2,5.43),(.17,.23,.31),coal)
+        oval(self.watcher,(7.53,2,4.86),(.17,.45,.44),coal)
+        for side in (-1,1):
+            oval(self.watcher,(7.47,2+side*.39,4.76),(.12,.14,.44),coal).set_p(12*side)
+            oval(self.watcher,(7.35,2+side*.096,5.43),(.018,.031,.015),LAMP)
+        self.watcher.hide()
+        self.exit_panel.clear_model_nodes()
+        self.exit_panel.flatten_strong()
+        self.power.flatten_strong()
+        self.tracks = []
+        for _ in range(24):
+            mark = oval(self.root,(0,0,.01),(.088,.154,.012),STONE)
+            mark.set_transparency(True)
+            mark.hide()
+            self.tracks.append(mark)
         self.root.set_light_off(3)
-        for light, color in ((AmbientLight("starlight"), (.18, .26, .43)),
-                             (DirectionalLight("moon"), (.48, .62, .92))):
+        for light, color in ((AmbientLight("starlight"), (.095,.149,.25)),
+                             (DirectionalLight("moon"), (.33,.44,.63))):
             light.set_color((*color, 1))
             node = self.root.attach_new_node(light)
             node.set_hpr(35, -42, 0)
             self.root.set_light(node, 4)
         self.fog = Fog("midwinter")
         self.fog.set_color(.052, .087, .16)
-        self.fog.set_exp_density(.063)
+        self.fog.set_exp_density(.036)
         self.root.set_fog(self.fog, 4)
         self.snow = game.winter.snow.copy_to(self.root)
         self.snow.set_name("yard-snow")
-        self.snow.set_pos(-2, 2, -.44)
-        self.snow.set_scale(2.48, 2.55, 1.6)
-        self.snow.set_render_mode_thickness(2)
-        flakes = self.snow.copy_to(self.root)
-        flakes.set_pos(-1.9, 2.31, .15)
-        flakes.set_h(180)
-        flakes.set_scale(2.44, 2.48, 1.3)
-        self.flakes = flakes
+        self.snow.set_pos(2, 2, .02)
+        self.snow.set_scale(2.8, 3.4, 1.6)
+        self.snow.set_render_mode_thickness(3)
+        self.snow.hide(BitMask32.bit(2))
+        self.reset_weather()
         self.update(0)
 
     def place(self, name, xyz, height, heading=0):
-        anchor = self.static.attach_new_node(name)
+        anchor = (self.exit_panel if name == "iron_gate" else self.static).attach_new_node(name)
         anchor.set_pos(*xyz)
         anchor.set_h(heading)
         if name in self.models:
@@ -105,36 +137,42 @@ class Yard:
 
     def terrain(self):
         points, faces = [], []
-        for j in range(41):
-            for i in range(51):
-                x, y = -12 + .4 * i, -6 + .4 * j
-                z = ground(min(x, 4.7), y) - .02 + .018 * sin(x * 2 + y) * cos(y)
-                points.append(Vec3(x, y, z))
-                k = j * 51 + i
+        for j in range(57):
+            for i in range(57):
+                x, y = -36 + 44*i/56, -20 + 44*j/56
+                z = ground(x,y) - .025 + .024*sin(x*2+y)*cos(y)
+                points.append(Vec3(x,y,z))
+                k = j*57+i
                 if i and j:
-                    faces.extend(((k-52, k-51, k), (k-52, k, k-1)))
-        _smooth_mesh(self.static, "snowdrifts", points, faces, SNOW)
-        for i in range(22):
-            stone = box(self.static, "flagstone", (-11.5 + i * .75, 2, -.44),
-                        (.71, 1.63, .074), FROST if i % 5 == 0 else IRON)
-            stone.set_h(2.5 * sin(i))
-            oval(self.static, (-11.5 + i * .75, 2 + .77 * (-1)**i, -.405),
-                 (.38, .24, .066), SNOW)
+                    faces.extend(((k-58,k-57,k),(k-58,k,k-1)))
+        _smooth_mesh(self.static,"snowdrifts",points,faces,SNOW)
+        for i in range(47):
+            if i >= 41:
+                box(self.static, "lane", (-36.5-(i-41),2,-.055),(1.01,4,.1),SNOW)
+                continue
+            x = -35.5+i
+            if abs(x+14)>2:
+                box(self.static,"flagstone",(x,2,-.039),(.96,2.62,.09),STONE)
+        for i in range(29):
+            box(self.static,"crossing",(-14,-12+i,-.043),(2.52,.94,.091),STONE)
+        for i in range(5):
+            box(self.static,"gate lane",(-32,3.8+i,-.04),(2.4,.95,.09),STONE)
 
     def solid(self, x, y, width, depth):
         self.collision.add_box((x, y, 1), (width, depth, 4))
 
     def enclosure(self):
-        for x, y, width, depth in ((-12, 2, .23, 16), (8, 2, .24, 16),
-                                   (-2, -6, 20, .23), (-2, 10, 20, .23)):
-            self.solid(x, y, width, depth)
-        for x, y, length, angle in ((-12, -6, 20, 0), (-12, 10, 20, 0),
-                                     (-12, -6, 6, 90), (-12, 4, 6, 90)):
+        west, south, east, north = self.spec["bounds"]
+        for x,y,width,depth in ((west,2,.23,44),(east,2,.24,44),(-14,south,44,.23),(-14,north,44,.23)):
+            self.solid(x,y,width,depth)
+        for x,y,length,angle in ((west,south,44,0),(west,north,44,0),(west,south,20,90),
+                                 (west,4,20,90),(east,south,14,90),(east,10,14,90)):
             panel = self.static.attach_new_node("frosted fence")
-            panel.set_pos(x, y, -.42)
+            panel.set_pos(x, y, 0)
             panel.set_h(angle)
             self.fence(panel, length)
-        gate = self.place("iron_gate", (-11.94, 2, -.42), 2.65, 90)
+        self.exit_panel = self.root.attach_new_node("iron gate")
+        gate = self.place("iron_gate", (-35.94, 2, 0), 2.65, 90)
         if gate:
             gate.set_y(0)
             self.fence(gate, 4)
@@ -145,8 +183,8 @@ class Yard:
 
     @staticmethod
     def fence(panel, length):
-        for i in range(length * 4 + 1):
-            x = i / 4
+        for i in range(length * 2 + 1):
+            x = i / 2
             width = .065 if i % 8 == 0 else .023
             rod(panel, (x, 0, 0), (x, 0, 1.77), width, IRON, n=6)
             rod(panel, (x, 0, 1.77), (x, 0, 2.04), width + .035, IRON, .002, 6)
@@ -156,9 +194,16 @@ class Yard:
 
     def porch(self):
         p = self.static
-        box(p, "deck", (6.96, 2, -.23), (2.05, 4.5, .45), self.wood)
+        box(p, "deck", (6.96, 2, -.16), (2.05, 4.5, .45), self.wood)
         for i in range(3):
-            box(p, "tread", (5 + i * .4, 2, -.48 + .07 * i), (.4, 4.5, .13 + .14 * i), self.wood)
+            box(p, "tread", (5 + i * .4, 2, -.06 + .019 * i), (.4, 4.5, .14), self.wood)
+        # A short dark vestibule lets the cinematics borrow just the hinged leaf.
+        for side in (-1,1):
+            box(p,"door jamb",(8.12,2+side*1.36,1.7),(.26,1.32,3.4),self.wood)
+            box(p,"brass trim",(7.96,2+side*.76,1.2),(.08,.088,2.4),gold)
+        box(p,"lintel",(8.12,2,2.9),(.26,1.5,1),self.wood)
+        box(p,"vestibule",(9.58,2,1.38),(.11,4,3.2),coal)
+        box(p,"threshold",(8.8,2,-.06),(1.65,4,.13),self.wood)
         box(p, "porch roof", (6.8, 2, 3.26), (2.52, 4.95, .19), self.wood)
         box(p, "roof snow", (6.8, 2, 3.4), (2.7, 5.14, .15), SNOW)
         for i in range(17):
@@ -184,18 +229,13 @@ class Yard:
                     for dy in (-.095, .095):
                         rod(lantern, (dx, dy, .055), (dx, dy, .48), .014, IRON)
                 rod(lantern, (0, 0, .46), (0, 0, .65), .235, IRON, .04)
-            lamp = self.root.attach_new_node(PointLight("porch lantern"))
-            lamp.set_pos(5.55, y, 2.12)
-            lamp.node().set_color((5, 2.25, .58, 1))
-            lamp.node().set_attenuation((1, .61, .88))
-            self.root.set_light(lamp, 4)
             for z, width, height in ((2.1, .81, .81), (1.33, .64, 1.12)):
                 halo = soft_card(self.root, "honey halo", (1, .5, .16, .23), unlit=True)
                 halo.set_pos(5.52, y, z)
                 halo.set_scale(width, 1, height)
                 halo.set_billboard_point_eye()
         mat = p.attach_new_node("doormat")
-        mat.set_pos(7.06, 2, .008)
+        mat.set_pos(7.06, 2, .078)
         mat.set_h(-84)
         box(mat, "coir", (0, 0, 0), (1.45, .76, .015), cream)
         lettering(mat, "WELCOME HOME\n(DO NOT RUN)", (0, .012, .012), .119).set_p(-90)
@@ -216,11 +256,11 @@ class Yard:
     def scenery(self):
         rng = Random(79)
         for side in (-1, 1):
-            for i in range(8):
-                x = -10.6 + i * 2.29
-                y = 2 + side * rng.uniform(5.4, 7.2)
+            for i in range(15):
+                x = -34.6 + i * 2.85
+                y = 2 + side * rng.uniform(18.5, 21)
                 h = rng.uniform(3.3, 6)
-                tree = self.place("snowy_pine", (x, y, -.47), h)
+                tree = self.place("snowy_pine", (x, y, -.1), h)
                 self.solid(x, y, .53, .53)
                 if tree:
                     rod(tree, (0, 0, 0), (0, 0, h*.55), .18, self.wood)
@@ -234,8 +274,10 @@ class Yard:
         # A second ridgeline beyond the ironwork breaks up the sky at the gate.
         for i in range(22):
             y = -11 + i * 1.23
+            if abs(y-2) < 2.3:
+                continue
             h = rng.uniform(3.4, 7.4)
-            x = -14.7 - rng.random() * 4
+            x = -37.7 - rng.random() * 4
             oval(self.static, (x, y, -.55), (3.8, 2.1, .86), SNOW, 12)
             rod(self.static, (x, y, 0), (x, y, .43*h), .14, self.wood)
             for j in range(5):
@@ -249,8 +291,8 @@ class Yard:
             box(self.static, "snow", (x, y, .49), (.88, .88, .09), SNOW)
             for offset in (-.3, .3):
                 box(self.static, "band", (x + offset, y, .02), (.05, .87, .91), IRON)
-        sleigh = self.place("crashed_sleigh", (-4, -1.6, -.4), 1.48, 57)
-        self.solid(-4, -1.6, 2.15, 2.66)
+        sleigh = self.place("crashed_sleigh", (*self.spec["sleigh"], -.12), 1.48, 57)
+        self.solid(*self.spec["sleigh"], 2.15, 1.45)
         if sleigh:
             sleigh.set_r(15)
             box(sleigh, "sleigh", (0, 0, .65), (2.32, 1.14, .42), red)
@@ -268,6 +310,148 @@ class Yard:
                 rod(sleigh, (-1.29, side, .24), (1.23, side, .24), .075, gold)
                 rod(sleigh, (-1.29, side, .24), (-1.55, side, .69), .067, gold)
 
+    def place_model(self, *args, **kwargs):
+        # Pickups share the installed house models.
+        return self.game.house.place_model(*args, **kwargs)
+
+    def room_at(self, point):
+        return ("north" if point[0] < -14 else "south") + ("west" if point[1] < 2 else "east")
+
+    def landmarks(self):
+        p = self.static
+        self.facade = self.root.attach_new_node("boarded entrance")
+        box(self.facade,"stone",(8.15,2,1.6),(.48,5,3.6),self.wood)
+        for i in range(4):
+            box(self.facade,"board",(7.8,2,.51+i*.55),(.15,2.1,.26),IRON).set_p(14*(-1)**i)
+        for i in range(3):
+            box(self.facade,"door plank",(7.81,2,1.04+i*.48),(.12,1.74,.17),IRON).set_p(9*(-1)**i)
+        self.facade.hide()
+        x,y = self.spec["fountain"]
+        self.solid(x,y,2.2,2.2)
+        turn(p,(x,y,0),[(0,1.27),(.26,1.36),(.52,1.14),(.64,1.36),(.65,0)],STONE,22)
+        rod(p,(x,y,.66),(x,y,2.22),.31,STONE,.13)
+        oval(p,(x,y,2.21),(.28,.28,.36),gold)
+        for i in range(7):
+            a=i*2*pi/7
+            oval(p,(x+2.6*cos(a),y+2.6*sin(a),0),(.76,.58,.48),SNOW)
+        self.power = self.root.attach_new_node("gatehouse power")
+        for task in self.spec["task_anchors"]:
+            x,y=task["x"],task["y"]
+            side=-1 if y<2 else 1
+            title={"T1":"TOOL SHED","T2":"GENERATOR","T3":"GATE WINCH"}[task["id"]]
+            for dx in (-2.15,2.15):
+                box(p,"wall",(x+dx,y+side*.8,1.49),(.16,5.1,3),self.wood)
+                self.solid(x+dx,y+side*.8,.16,5.1)
+            box(p,"back",(x,y+side*3.35,1.5),(4.5,.15,3),self.wood)
+            self.solid(x,y+side*3.35,4.5,.15)
+            box(p,"eaves",(x,y+side*.76,3.07),(5,5.7,.28),SNOW)
+            box(p,"station",(x,y+side*.92,.67),(1.4,.62,1.34),IRON)
+            self.solid(x,y+side*.92,1.4,.62)
+            sign=p.attach_new_node(title)
+            sign.set_pos(x,y-side*1.93,2.76)
+            sign.set_h(180 if side<0 else 0)
+            box(sign,"sign",(0,0,0),(3.6,.1,.52),IRON)
+            lettering(sign,title,(0,-.06,-.084),.24,(.87,.71,.48,1))
+            for j in (-1,0,1):
+                oval(p,(x+j*.38,y+side*.59,1.1),(.108,.065,.11),gold)
+                oval(self.power,(x+j*.63,y-side*1.85,2.4),(.12,.12,.12),LAMP)
+            oval(p,(x,y+side*.91,1.53),(.105,.105,.19),LAMP)
+            if task["id"]=="T2":
+                for j in range(7):
+                    box(p,"radiator",(x-.57+.19*j,y+side*.57,.48),(.08,.09,.59),STONE)
+            elif task["id"]=="T3":
+                rod(p,(x-.59,y+side*.89,1.59),(x+.59,y+side*.89,1.59),.22,gold)
+            else:
+                for j in range(8):
+                    oval(p,(x-.56+.16*j,y+side*.56,.69),(.105,.06,.077),gold)
+        for i,(x,y) in enumerate(self.spec["hiding"]):
+            anchor=self.root.attach_new_node("shelter")
+            anchor.set_pos(x,y,0)
+            self.hiding.add(anchor,"alcove",{"width":1.84,"depth":1.46})
+            for side in (-1,1):
+                if i==0:
+                    box(p,"tool chest",(x+side*1.57,y-.39,.78),(.71,.83,1.56),self.wood)
+                else:
+                    for layer in range(3):
+                        rod(p,(x+side*1.17,y,.22+layer*.82),(x+side*1.17,y,2.35+layer*.82),
+                            1.01-layer*.16,fir,.01,12)
+                if i==0:
+                    self.solid(x+side*1.57,y-.39,.71,.83)
+                else:
+                    self.solid(x+side*1.17,y,.68,1.14)
+        for x,y in ((-22,2),(-6,2)):
+            sign=p.attach_new_node("directions")
+            sign.set_pos(x,y+1.65,1.48)
+            sign.set_h(90)
+            rod(sign,(0,0,-1.5),(0,0,.56),.065,self.wood)
+            box(sign,"map",(0,-.1,0),(3.7,.09,.92),IRON)
+            lettering(sign,"NORTH   /   IRON GATE\n< SHED      GENERATOR >",(0,-.16,.09),.19,(.9,.75,.48,1))
+        rust = surface("corroded links", (.235,.096,.037),.65,metallic=.52)
+        for i in range(18):
+            link = self.exit_panel.attach_new_node("chain")
+            link.set_pos(-35.79,.13+i*.22,1.24-.41*sin(pi*i/17))
+            link.set_hpr(90,(-1)**i*31,-17*cos(pi*i/17))
+            _build_swept_tube(link, "link", [
+                (.16*cos(j*pi/6),0,.071*sin(j*pi/6)) for j in range(12)
+            ],.025,rust,closed=True)
+
+    def reset_weather(self):
+        self.storm = self.time = self.track_distance = 0
+        self.track_index = 0
+        self.next_storm = Random(1984).uniform(28,38)
+        self.power.hide()
+        self.exit_panel.set_y(0)
+        self.exit_panel.show()
+        self.fog.set_exp_density(.036)
+        self.ages = [9]*len(self.tracks)
+        for mark in self.tracks:
+            mark.hide()
+
+    def weather(self, dt, run):
+        from random import uniform
+        self.time += dt
+        if self.time >= self.next_storm:
+            self.next_storm += uniform(28,38)
+            self.storm = 8
+            run.audio.play("night_wind")
+            run.audio.play("house_creak", volume=.4)
+            run.audio.play("yob_jingle",run.yob.node)
+        self.storm = max(0,self.storm-dt)
+        run.glint.show() if self.storm else run.glint.hide()
+        self.fog.set_exp_density(.053 if self.storm else .036)
+        self.update(self.time)
+        player = self.game.player
+        x,y = player.body.get_pos().xy
+        self.snow.set_pos(x,y,.01)
+        self.snow.set_render_mode_thickness(5 if self.storm else 3)
+        player.snow = not packed(x,y)
+        run.noise.mask = .74 if self.storm else 1
+        for enemy in run.active:
+            enemy.vision = .7 if self.storm else 1
+        if "T2" in run.tasks.done:
+            self.power.show()
+            self.power.set_color_scale(1,1,1,1)
+            if sin(19*self.time)+sin(43*self.time)>1.94:
+                self.power.hide()
+        if run.tasks.unlocked:
+            self.exit_panel.set_y(min(1.45,self.exit_panel.get_y()+dt*.75))
+        self.track_distance += player.distance
+        if player.snow and self.track_distance>.47:
+            self.track_distance=0
+            i=self.track_index
+            self.track_index=(i+1)%len(self.tracks)
+            mark=self.tracks[i]
+            mark.set_pos(x+.085*(-1)**i,y,.016)
+            mark.set_h(player.body.get_h())
+            mark.show()
+            self.ages[i]=0
+        for i,age in enumerate(self.ages):
+            if age<6:
+                self.ages[i]+=dt
+                self.tracks[i].set_alpha_scale(max(0,.59-age*.1))
+                if self.ages[i]>=6:
+                    self.tracks[i].hide()
+
     def flashlight(self, enabled):
         light = self.game.lighting.flashlight
         if enabled:
@@ -277,7 +461,7 @@ class Yard:
 
     def update(self, t):
         self.snow.set_shader_input("time", t * 3.1)
-        self.flakes.set_shader_input("time", t * 2.45 + 7)
+
 
 
 class HouseDetails:
@@ -354,22 +538,25 @@ class HouseDetails:
                 rod(p, start, end, .054, fir, n=6)
                 if i % 2:
                     oval(p, (start[0], y, start[2]-.058), (.036, .036, .064), LAMP, 7)
-        for x, y in ((10, .29), (2, 19.71), (19, 39.71)):
+        for x, y in ((10, .29), (2, 19.71), (19, 39.71), (3.4, 4.29), (26, 43.71)):
             window = p.attach_new_node("boarded window")
             window.set_pos(x, y, 1.76)
-            window.set_h(180 if y < 1 else 0)
+            window.set_h(180 if y < 5 else 0)
             box(window, "ice", (0, 0, 0), (1.44, .045, 1.87), FROST)
             for i in range(3):
                 plank = box(window, "board", (0, -.07, .48*(i-1)), (1.71, .07, .17), self.wood)
                 plank.set_r(12 if i % 2 else -9)
             shaft = soft_card(window, "moonbeam", (.31, .56, 1, .12), unlit=True)
+            from panda3d.core import ColorBlendAttrib
+            shaft.set_attrib(ColorBlendAttrib.make(ColorBlendAttrib.M_add,
+                              ColorBlendAttrib.O_incoming_alpha, ColorBlendAttrib.O_one))
             shaft.set_pos(0, -.77, -.48)
             shaft.set_p(-38)
             shaft.set_scale(.88, 1, 1.54)
         plaque = p.attach_new_node("award")
         plaque.set_pos(1.54, 35.69, 1.66)
         box(plaque, "frame", (0, 0, 0), (1.42, .06, .66), gold)
-        lettering(plaque, "EMPLOYEE OF THE MONTH\nTHE YOB", (0, -.04, .03), .093)
+        lettering(plaque, "INCIDENT  /  DEC 1984\nA. VANCE", (0, -.04, .03), .093)
         oval(p, (11, .35, .15), (.135, .054, .14), self.wood)
         for x in (10.955, 11.045):
             oval(p, (x, .401, .15), (.018, .015, .021), coal)

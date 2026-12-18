@@ -83,6 +83,7 @@ class Sabotage:
         self.age = 2
         self.wooden = False
         self.scene.clear_light(self.flash)
+        self.game.lighting.reserve(0)
         self.flash.node().set_color((0, 0, 0, 1))
         for door in self.doors + self.portable:
             door.node.hide()
@@ -166,6 +167,7 @@ class Sabotage:
 
     def splinters(self, center):
         self.scene.clear_light(self.flash)
+        self.game.lighting.reserve(0)
         self.flash.set_pos(*center, 1.2)
         self.wooden = True
         self.age = 0
@@ -197,6 +199,7 @@ class Sabotage:
         energy = max(0, 1 - a / 0.18) ** 2
         if a >= 0.18 and self.scene.has_light(self.flash):
             self.scene.clear_light(self.flash)
+            self.game.lighting.reserve(0)
         self.flash.node().set_color((9 * energy, 14 * energy, 19 * energy, 1))
         for i, (spark, v) in enumerate(self.sparks):
             if i >= self.limit or a > 0.45:
@@ -231,6 +234,7 @@ class Sabotage:
                         spark.set_scale(1)
                     self.wooden = False
                 self.age = 0
+                self.game.lighting.reserve(1)
                 self.scene.set_light(self.flash)
                 self.flash.set_pos(*door.center, 1.15)
                 self.flash.node().set_color((9, 14, 19, 1))

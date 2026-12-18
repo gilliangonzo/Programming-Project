@@ -18,8 +18,10 @@ from entities.player import Player
 from graphics.lighting import Lighting
 from graphics.christmas import ChristmasRoom
 from systems.arrival import Arrival
+from systems.ledger import Ledger, Ending
+from time import perf_counter
 from systems.round import Round
-from world.winter import Yard, HouseDetails, ground
+from world.winter import Yard, HouseDetails
 from ui.hud import Hud
 from ui.menus import Menus
 from ui.selection import Selection
@@ -30,19 +32,24 @@ from world.level import Floor
 
 class Game(ShowBase):
     def __init__(self, project_root: Path, *, window_type=None, settings_path=None):
+        self.settings_path = settings_path or project_root / "user_settings.json"
+        self.settings = load(self.settings_path)
         load_prc_file_data(
             "gingerbread-house",
             """
             window-title Gingerbread House
             win-size 1152 648
-            sync-video true
+            sync-video false
+            framebuffer-multisample 0
         """,
         )
+        if self.settings["frame_mode"] == "V-SYNC" and window_type != "offscreen":
+            load_prc_file_data("display", "sync-video true")
         super().__init__(windowType=window_type)
         self.disable_mouse()
-        self.settings_path = settings_path or project_root / "user_settings.json"
-        self.settings = load(self.settings_path)
         self.preset = PRESETS[self.settings["quality"]]
+        self.level = 1
+        self.checkpoint = self.block_e = False
         self.state = "MENU"
         self.menu_time = 0
         self.in_settings = False
@@ -70,9 +77,24 @@ class Game(ShowBase):
         self.selection = Selection(self)
         self.hud.objectives = Objectives(self)
         self.winter = ChristmasRoom(self)
+        self.house = self.floor
+        self.indoor = self.round
         self.yard = Yard(self, project_root / "assets/models/env")
         self.details = HouseDetails(self)
         self.arrival = Arrival(self)
+        self.ending = Ending(self)
+        self.ledger = Ledger(self)
+        self.floor = self.yard
+        self.outdoor = Round(self, project_root / "assets", self.indoor)
+        self.floor = self.house
+        for enemy in self.outdoor.enemies:
+            enemy.node.hide()
+        self.accept("e", self.ledger.toggle)
+        self.accept("e-up", self.release_e)
+        self.accept("f3", self.toggle_stats)
+        self.stats = self.hud.label(self.aspect2d, "", (1.32,0,.92),.036)
+        self.stats.hide()
+        self.stats_timer = self.task_ms = 0
         self.accept("v", self.use_ability)
         self.windowed_size = (self.win.get_x_size(), self.win.get_y_size())
         self.accept("tab", self.toggle_objectives)
@@ -91,10 +113,42 @@ class Game(ShowBase):
         if self.interactive:
             self.buttonThrowers[0].node().set_modifier_buttons(ModifierButtons())
             self.accept("f", self.toggle_flashlight)
-        self.task_mgr.add(self.update, "house-frame")
+        self.task_mgr.add(self.frame, "house-frame")
+
+    def release_e(self):
+        self.block_e = False
+
+    def toggle_stats(self):
+        self.stats.show() if self.stats.is_hidden() else self.stats.hide()
+        self.stats_timer = 0
+
+    def frame(self, task):
+        start = perf_counter()
+        result = self.update(task)
+        self.last_task_ms = (perf_counter()-start)*1000
+        self.task_ms = .91*self.task_ms + .09*self.last_task_ms
+        self.stats_timer -= self.clock.get_dt()
+        if not self.stats.is_hidden() and self.stats_timer <= 0:
+            self.stats_timer = .4
+            fps = self.clock.get_average_frame_rate()
+            nodes = self.render.find_all_matches("**/+GeomNode")
+            geoms = sum(n.node().get_num_geoms() for n in nodes)
+            self.stats.set_x(self.get_aspect_ratio()-.47)
+            self.stats.set_z(.83 if self.settings['fps'] else .92)
+            self.stats.node().set_text(
+                f"L{self.level}   {fps:.0f} FPS   {1000/max(fps,1):.1f} ms   Python {self.task_ms:.2f} ms\n"
+                f"{geoms} geoms / {self.render.count_num_descendants()} nodes   {self.lighting.active_count()} lights")
+        return result
 
     def apply(self, key):
         value = self.settings[key]
+        if key == "frame_mode" and self.interactive:
+            self.clock.set_mode(ClockObject.M_limited if value == "60 FPS" else ClockObject.M_normal)
+            if value == "60 FPS":
+                self.clock.set_frame_rate(60)
+            from panda3d.core import ConfigVariableBool
+            ConfigVariableBool("sync-video").set_value(value == "V-SYNC")
+            self.update_swap_interval(value == "V-SYNC")
         if key == "sensitivity":
             self.player.LOOK_SENSITIVITY = Player.LOOK_SENSITIVITY * value
         if key == "fov":
@@ -122,8 +176,26 @@ class Game(ShowBase):
             self.preset = PRESETS[value]
             self.lighting.quality(self.preset, self.camLens)
             self.round.sabotage.limit = self.preset[3]
+            if self.level == 2:
+                self.camLens.set_far(58)
         if key == "fps":
             self.set_frame_rate_meter(value)
+
+    @staticmethod
+    def update_swap_interval(enabled):
+        # WGL drivers can latch sync-video at context creation.
+        import sys
+        if sys.platform != "win32":
+            return
+        import ctypes
+        gl = ctypes.windll.opengl32
+        if gl.wglGetCurrentContext():
+            lookup = gl.wglGetProcAddress
+            lookup.restype = ctypes.c_void_p
+            lookup.argtypes = (ctypes.c_char_p,)
+            address = lookup(b"wglSwapIntervalEXT")
+            if address not in (None, 0, 1, 2, 3, ctypes.c_void_p(-1).value):
+                ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_int)(address)(int(enabled))
 
     def change(self, key, value):
         if self.settings[key] != value:
@@ -136,48 +208,79 @@ class Game(ShowBase):
         self.in_settings = False
         self.menus.show("RESULT" if state in ("VICTORY", "GAME_OVER") else state)
         self.hud.live.show() if state == "PLAYING" else self.hud.live.hide()
-        self.menus.gate_hint.show() if state == "YARD" else self.menus.gate_hint.hide()
-        if state in ("MENU", "INTRO", "JUMPSCARE", "ESCAPING", "GAME_OVER", "VICTORY"):
+        if state in ("MENU", "INTRO", "ENDING", "JUMPSCARE", "ESCAPING", "GAME_OVER", "VICTORY"):
             self.player.hand.node.hide()
         else:
             self.player.hand.node.show()
         if self.interactive:
             props = WindowProperties()
-            props.set_cursor_hidden(state in ("PLAYING", "INTRO", "JUMPSCARE", "ESCAPING", "YARD"))
+            props.set_cursor_hidden(state in ("PLAYING", "INTRO", "JUMPSCARE", "ESCAPING", "ENDING", "NOTE"))
             self.win.request_properties(props)
         self.reset_pointer = True
 
     def choose_character(self):
         self.selection.open()
 
-    def clear_exterior(self):
+    def load_level(self, level):
         self.arrival.stop()
+        self.ending.stop()
+        self.ledger.opened = self.block_e = False
+        self.round.scare.stop()
+        self.round.escape.stop()
+        self.round.breath.reset()
+        self.round.sabotage.reset()
+        self.round.audio.stop()
         self.yard.root.detach_node()
-        self.yard.flashlight(False)
+        self.yard.facade.hide()
+        self.house.root.detach_node()
+        self.details.hang(self.house)
+        self.level = level
+        self.floor, self.round = ((self.house, self.indoor) if level == 1
+                                  else (self.yard, self.outdoor))
+        self.floor.root.reparent_to(self.render)
+        self.floor.root.show()
+        if level == 1:
+            self.yard.reset_weather()
+            self.yard.snow.set_pos(0,0,0)
+            for enemy in self.outdoor.enemies:
+                enemy.node.hide()
+        self.hiding = self.floor.hiding
         self.player.collision = self.floor.collision
-        self.details.hang(self.floor)
+        self.player.tables = [z for z in self.floor.spec.get("hide_zones", [])
+                              if z["type"] == "hiding_table"]
+        self.camLens.set_far(58 if level == 2 else self.preset[2])
+        self.lighting.outside = level == 2
+        self.lighting.last_position = None
+        self.task_keys.clear()
+        self.round.sabotage.limit = self.preset[3]
+        self.round.reset()
+        self.yard.flashlight(level == 2 and self.player.flashlight_on)
+        if level == 2:
+            self.lighting.dust.hide()
+        elif self.player.flashlight_on:
+            self.lighting.dust.show()
+        self.round.audio.play("ambience_drone", loop=True)
 
     def main_menu(self):
-        self.clear_exterior()
         self.selection.close()
-        self.round.reset()
+        self.checkpoint = False
+        self.load_level(1)
         self.transition("MENU")
         self.menu_time = 0
-        self.round.audio.play("ambience_drone", loop=True)
         self.lighting.toggle_flashlight()
         self.winter.show()
         for enemy in self.round.active:
             enemy.node.hide()
 
-    def play(self, arrival=False):
-        self.clear_exterior()
+    def play(self, arrival=False, level=1):
         self.selection.close()
         self.winter.hide()
-        self.task_keys.clear()
-        self.round.reset()
-        self.round.audio.play("ambience_drone", loop=True)
-        self.details.hang(self.floor, self.player.character.name)
-        if arrival:
+        if level == 1 or arrival:
+            self.checkpoint = False
+        self.load_level(level)
+        if level == 1:
+            self.details.hang(self.house, self.player.character.name)
+        if arrival and level == 1:
             self.transition("INTRO")
             self.arrival.start()
         else:
@@ -197,48 +300,23 @@ class Game(ShowBase):
         self.hud.update(p.stamina, p.is_hidden)
 
     def enter_yard(self):
-        self.yard_time = self.round.elapsed + self.round.escape.DURATION
-        self.round.light.set_color(self.round.color)
-        self.lighting.cone.set_color_scale(1, .68, .34, .004)
-        self.round.audio.stop("exit_alarm")
-        self.round.audio.play("ambience_drone", loop=True, volume=.38)
-        self.floor.exit_panel.show()
-        p = self.player
-        p.collision = self.yard.collision
-        p.body.set_pos_hpr(4.9, 2, ground(4.9, 2), 90, 0, 0)
-        p.pitch = -3
-        p.eye = p.standing_eye
-        p.view.set_pos_hpr(0, 0, p.eye, 0, -3, 0)
-        p.slide = p.vault = p.turn = p.glance = p.shake = 0
-        p.wind = p.ghost = p.flash = p.burst = 0
-        p.carrying_gift = False
-        p.hand.reset()
-        self.yard.flashlight(p.flashlight_on)
-        self.hud.shade.set_color(0, 0, 0, 1)
-        self.transition("YARD")
-
-    def update_yard(self, dt):
-        self.yard_time += dt
-        self.yard.update(self.yard_time)
-        p = self.player
-        if self.interactive:
-            self.mouse_look()
-            down = self.mouseWatcherNode.is_button_down
-            left, right, forward, back = (down(key) for key in self.movement_keys)
-            p.move(dt, int(right)-int(left), int(forward)-int(back),
-                   sprint=down(KeyboardButton.shift()), crouch=down(KeyboardButton.control()))
-        x, y = p.body.get_pos().xy
-        p.body.set_z(ground(x, y))
-        self.lighting.update(dt, p.motion)
-        p.hand.update(dt, p, 0, p.sprinting, self.camLens)
-        self.round.breath.update(dt, p, self.floor.root, self.camera)
-        if x < -10.65 and abs(y - 2) < 1.85:
-            self.round.breath.reset()
-            self.round.result(True)
+        self.checkpoint = self.round.gift_recovered
+        self.play(level=2)
 
     def replay(self):
-        if self.state in ("PLAYING", "PAUSED", "YARD", "INTRO", "ESCAPING", "JUMPSCARE", "VICTORY", "GAME_OVER"):
-            self.play()
+        if self.state != "MENU":
+            self.play(level=self.level)
+
+    def skip_scene(self):
+        if self.state == "INTRO":
+            self.advance_intro(self.arrival.duration)
+        elif self.state == "ESCAPING":
+            self.round.escape.update(self.round.escape.DURATION)
+        elif self.state == "ENDING":
+            self.ending.update(7)
+        else:
+            return False
+        return True
 
     def toggle_objectives(self):
         if self.state == "PLAYING":
@@ -261,8 +339,10 @@ class Game(ShowBase):
         self.menus.show(self.state)
 
     def cancel_task_or_pause(self):
-        if self.state == "INTRO":
-            self.advance_intro(self.arrival.duration)
+        if self.skip_scene():
+            return
+        if self.ledger.opened:
+            self.ledger.toggle()
         elif self.state == "PLAYING" and self.round.tasks.active:
             self.round.tasks.cancel()
             self.task_keys.clear()
@@ -276,7 +356,7 @@ class Game(ShowBase):
             self.close_settings()
         elif self.state == "PAUSED":
             self.resume()
-        elif self.state in ("INTRO", "PLAYING", "YARD"):
+        elif self.state in ("INTRO", "PLAYING"):
             self.round.tasks.cancel()
             self.task_keys.clear()
             self.previous = self.state
@@ -286,8 +366,6 @@ class Game(ShowBase):
     def resume(self):
         if self.state == "PAUSED":
             self.round.freeze(False)
-            if self.previous == "YARD" and self.round.yob.visual:
-                self.round.yob.visual.freeze(True)
             self.transition(self.previous)
 
     def toss(self):
@@ -301,16 +379,16 @@ class Game(ShowBase):
             self.round.gift.drop(self.player)
 
     def task_key(self, key):
-        if self.state == "INTRO" and key == "space":
-            self.advance_intro(self.arrival.duration)
+        if key == "space" and self.skip_scene():
             return
         if self.state == "PLAYING" and self.round.tasks.active:
             self.task_keys.append(key)
 
     def toggle_flashlight(self):
-        if self.state in ("PLAYING", "YARD") and not self.player.flash:
+        if self.state == "PLAYING" and not self.player.flash:
             self.lighting.toggle_flashlight()
-            if self.state == "YARD":
+            if self.level == 2:
+                self.lighting.dust.hide()
                 self.yard.flashlight(self.player.flashlight_on)
             self.round.audio.play("flashlight_click")
 
@@ -319,7 +397,7 @@ class Game(ShowBase):
         if win != self.win or not getattr(self, "interactive", False):
             return
         focused = win.get_properties().get_foreground()
-        if self.was_focused and not focused and self.state in ("PLAYING", "INTRO", "YARD"):
+        if self.was_focused and not focused and self.state in ("PLAYING", "INTRO"):
             self.toggle_pause()
         self.was_focused = focused
 
@@ -349,8 +427,10 @@ class Game(ShowBase):
         if self.state == "ESCAPING":
             self.round.escape.update(self.clock.get_dt())
             return task.cont
-        if self.state == "YARD":
-            self.update_yard(max(0, min(.05, self.clock.get_dt())))
+        if self.state == "NOTE":
+            return task.cont
+        if self.state == "ENDING":
+            self.ending.update(self.clock.get_dt())
             return task.cont
         if self.round.finished:
             return task.cont
@@ -397,9 +477,11 @@ class Game(ShowBase):
             crouched=self.player.crouched,
             flashlight_on=self.lighting.flashlight_on,
         )
-        self.round.update(dt, self.interactive and down(KeyboardButton.ascii_key("e")), self.task_keys)
+        self.round.update(dt, self.interactive and not self.block_e and down(KeyboardButton.ascii_key("e")), self.task_keys)
         self.task_keys.clear()
         if self.state == "PLAYING":
+            if not self.round.tasks.active and self.ledger.nearby():
+                self.round.ui.prompt.node().set_text("[E] READ LEDGER PAGE")
             self.player.hand.update(
                 dt, self.player, int(right) - int(left), self.player.sprinting, self.camLens,
                 chased=self.round.yob in self.round.active and self.round.yob.state == "CHASE",

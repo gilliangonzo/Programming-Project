@@ -11,6 +11,7 @@ from systems.navigation import Routes, clear_view
 
 
 class Enemy:
+    vision = 1
     cone_limit = 0.35
     breach_time = 2.4
     reaction = 0
@@ -59,6 +60,7 @@ class Enemy:
         self.replan = 0
         self.shocked = False
         self.rage = 0
+        self.vision = 1
         self.visible = False
         self.alert = 0
         self.next_scan = self.slot / 42
@@ -117,7 +119,7 @@ class Enemy:
         if crouched and not flashlight_on and self.floor.hiding.zone_at((*point, 0)) is not None:
             return False
         delta = Vec3(point[0] - self.node.get_x(), point[1] - self.node.get_y(), 0)
-        if delta.length() > self.sight_range(flashlight_on, crouched):
+        if delta.length() > self.sight_range(flashlight_on, crouched) * self.vision:
             return False
         if (
             delta.length()
@@ -188,7 +190,7 @@ class Enemy:
             self.breach_pause = max(0, self.breach_pause - dt)
             return False
         previously_visible = self.visible
-        if dist(pos, point) <= 10 or self.state == "CHASE":
+        if dist(pos, point) <= 6 or self.state == "CHASE":
             self.visible = self.sees(
                 point, player.eye + player.body.get_z(), player.flashlight_on, player.crouched
             )

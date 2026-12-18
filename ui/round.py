@@ -81,6 +81,8 @@ class RoundUI:
             for ring_node, bound in zip(self.targets, tasks.splice_zone):
                 ring_node.set_scale(1 - .70 * bound)
             self.pulse.set_scale(1 - 0.70 * tasks.needle)
+        if tasks.outdoors:
+            title = {"T1":"FROZEN CHAIN","T2":"GENERATOR","T3":"WINCH CABLE"}[station]
         if self.title.node().get_text() != title:
             self.title.node().set_text(title)
         if self.detail.node().get_text() != detail:

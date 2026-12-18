@@ -4,11 +4,11 @@ from entities.characters import CHARACTER_CLASSES
 import logging
 from math import isfinite
 
-PRESETS = {"LOW": (512, 0, 26, 6), "MEDIUM": (1024, 2, 34, 12), "HIGH": (1024, 4, 50, 20)}
+PRESETS = {"LOW": (512, 0, 36, 6), "MEDIUM": (512, 0, 36, 12), "HIGH": (1024, 2, 38, 20)}
 RANGES = {"sensitivity": (0.2, 2.5), "volume": (0, 1), "fov": (65, 95)}
 DEFAULTS = {"sensitivity": 1.0, "volume": 1.0, "fov": 78, "quality": "MEDIUM", "fps": False}
 RANGES.update(sfx=(0, 1), brightness=(0.5, 1.6))
-DEFAULTS.update(selected_character="Paul", sfx=1.0, brightness=1.0, fullscreen=False)
+DEFAULTS.update(frame_mode="60 FPS", selected_character="Paul", sfx=1.0, brightness=1.0, fullscreen=False)
 
 
 def load(path):
@@ -26,6 +26,8 @@ def load(path):
                 settings[key] = value
         if data.get("quality") in tuple(PRESETS):
             settings["quality"] = data["quality"]
+        if data.get("frame_mode") in ("60 FPS","UNCAPPED","V-SYNC"):
+            settings["frame_mode"] = data["frame_mode"]
         for key in ("fps", "fullscreen"):
             if isinstance(data.get(key), bool):
                 settings[key] = data[key]

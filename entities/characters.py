@@ -26,7 +26,7 @@ from graphics.geometry import smooth_oval as oval
 from graphics.geometry import surface
 
 INK = surface("espresso", (.012, .007, .009), .27)
-WHITE = surface("porcelain", (.94, .92, .87), .24)
+WHITE = surface("porcelain", (.34, .318, .29), .24)
 GLINT = surface("catchlight", (1, 1, 1), .1, emission=(.7, .7, .7))
 WIRE = surface("tortoiseshell", (.043, .017, .009), .28, metallic=.42)
 SIDES = (-1, 1)
@@ -105,7 +105,8 @@ def _build_swept_tube(parent, name, path, radius, mat, *, closed=False):
     points, faces = [], []
     sides = 8
     reference = Vec3(0, 1, 0)
-    if not closed and abs(path[-1].y - path[0].y) > abs(path[-1].z - path[0].z):
+    if (closed and all(p.z == path[0].z for p in path)) or (
+            not closed and abs(path[-1].y - path[0].y) > abs(path[-1].z - path[0].z)):
         reference = Vec3(0, 0, 1)
     for i, point in enumerate(path):
         a = path[i - 1] if closed or i > 0 else point
@@ -268,7 +269,7 @@ class PlayableCharacter:
         else:
             model = self.build_procedural_model()
         low, high = model.get_tight_bounds()
-        scale = 1.55 / (high.z - low.z)
+        scale = 1.72 / (high.z - low.z)
         root = NodePath(self.name)
         model.reparent_to(root)
         model.set_scale(model.get_scale() * scale)
@@ -282,8 +283,11 @@ class PlayableCharacter:
         """Keep moving parts on separate pivots and batch the fixed details."""
         model = NodePath("doll")
         body = model.attach_new_node("body")
+        body.set_scale(.615,.62,.92)
+        body.set_pos(0,0,.512)
+        body.set_p(4)
         def fabric_shade(ring, angle):
-            shade = .92 + .08 * cos(angle + 1.4) - (.10 if ring < 3 else 0)
+            shade = .92 + .08 * cos(angle + 1.4) - (.32 if ring < 4 or ring > 9 else .06)
             return shade, shade, shade, 1
 
         _build_lofted_mesh(body, "coat-shell", (
@@ -296,26 +300,50 @@ class PlayableCharacter:
             (1.049, .108, .08, 0, .022), (1.063, 0, 0, 0, .022),
         ), self.fabric, shade=fabric_shade)
         self.build_zipper(body)
+        # Raised collar, turned cuffs and pocket welts keep seams visible in silhouette.
+        _build_lofted_mesh(body, "storm collar", (
+            (.88,0,0,0,0),(.90,.267,.20,0,.024),(.966,.219,.176,0,.018),
+            (1.012,.201,.168,0,.021),(1.019,.147,.128,0,.021),
+            (.93,.132,.11,0,.023),(.92,0,0,0,0)), self.trim)
+        if self.name == "Nick":
+            for z,w,d in ((.36,.29,.22),(.49,.31,.24),(.62,.326,.25),(.75,.345,.24)):
+                _build_swept_tube(body, "quilt seam", [
+                    (w*cos(i*tau/32),.025+d*sin(i*tau/32),z) for i in range(32)
+                ], .008, self.trim, closed=True)
+        for side in SIDES:
+            _build_swept_tube(body, "welt", [
+                (side*.132,-.194,.397),(side*.178,-.179,.478),(side*.231,-.15,.556)
+            ], .018, self.trim)
+            if self.name == "Seth":
+                _build_swept_tube(body, "drawstring", [
+                    (side*.104,-.162,.93),(side*.097,-.21,.78),(side*.115,-.223,.657)
+                ],.009, INK)
         for side in SIDES:
             arm = model.attach_new_node(f"arm{side}")
-            arm.set_pos(side * .281, .024, .751)
-            arm.set_r(-side * 10)
+            arm.set_pos(side * .196, -.032, 1.235)
+            arm.set_scale(.63,.68,1.57)
+            arm.set_r(-side * 4)
             _build_lofted_mesh(arm, "sleeve-shell", (
                 (-.308, 0, 0, 0, -.02), (-.295, .064, .074, 0, -.016),
                 (-.262, .087, .091, 0, -.009), (-.171, .099, .106, 0, .016),
                 (-.084, .106, .108, 0, .017), (.009, .113, .112, 0, .012),
                 (.073, .089, .094, -side * .013, .011), (.104, 0, 0, -side * .027, .007),
-            ), self.fabric, 16)
-            oval(arm, (0, -.029, -.319), (.074, .073, .075), self.skin, 16)
+            ), self.fabric, 16, shade=lambda i, a: (.51,.47,.42,1) if i in (1,3) else (.86,.86,.84,1))
+            _build_lofted_mesh(arm, "cuff", (
+                (-.302,0,0,0,0),(-.3,.081,.086,0,-.014),
+                (-.267,.092,.099,0,-.012),(-.263,0,0,0,0)), self.trim,16)
+            oval(arm, (0, -.029, -.326), (.07, .077, .054), self.trim, 16)
+            oval(arm, (-side*.051, -.085, -.321), (.037, .044, .029), self.trim, 12)
             foot = model.attach_new_node(f"foot{side}")
-            foot.set_pos(side * .144, .012, .292)
+            foot.set_pos(side * .097, .012, .79)
+            foot.set_scale(.68,.79,1)
             _build_lofted_mesh(foot, "leg-shell", (
-                (-.207, 0, 0, 0, -.014), (-.186, .075, .073, 0, -.012),
-                (-.118, .091, .103, 0, .01), (-.051, .102, .108, 0, .017),
-                (.024, .11, .109, 0, .004), (.077, .086, .082, 0, 0),
-                (.11, 0, 0, 0, 0),
-            ), self.trim, 16)
-            _build_lofted_mesh(foot, "boot-shell", (
+                (-.702, 0, 0, 0, -.014), (-.645, .075, .073, 0, -.012),
+                (-.466, .091, .103, 0, .01), (-.316, .102, .108, 0, .017),
+                (-.133, .11, .109, 0, .004), (.01, .086, .082, 0, 0),
+                (.087, 0, 0, 0, 0),
+            ), self.trim, 16, shade=lambda i, a: (.43,.39,.34,1) if i < 3 else (.84,.83,.81,1))
+            boot = _build_lofted_mesh(foot, "boot-shell", (
                 (-.283, 0, 0, 0, -.04), (-.279, .098, .133, 0, -.052),
                 (-.26, .133, .165, 0, -.052), (-.227, .14, .167, 0, -.053),
                 (-.195, .125, .141, 0, -.043), (-.162, .104, .103, 0, -.015),
@@ -323,24 +351,33 @@ class PlayableCharacter:
             ), self.trim, 20, shade=lambda ring, _: (
                 (.51, .51, .54, 1) if ring < 4 else (.96, .96, 1, 1)
             ))
+            boot.set_z(-.505)
         head = model.attach_new_node("head")
-        head.set_z(1.272)
+        head.set_pos(0, -.081, 1.56)
+        head.set_scale(.263,.33,.395)
+        head.set_p(-4)
         self.build_head_shape(head)
         eyes = head.attach_new_node("eyes")
         eyes.set_z(-.014)
         lids = head.attach_new_node("eyelids")
+        shadow = surface("orbital shadow", tuple(c*.39 for c in self.skin_color), .89)
         for side in SIDES:
-            oval(lids, (side*.158, -.348, 0), (.12, .088, .128), self.skin, 20)
-            oval(lids, (side*.158, -.415, -.004), (.092, .009, .008), INK, 16)
-            oval(head, (.39 * side, 0, -.048), (.074, .079, .101), self.skin, 16)
-            x = side * .158
-            oval(eyes, (x, -.315, 0), (.117, .072, .134), WHITE, 20)
-            oval(eyes, (x * .89, -.377, 0), (.065, .031, .087), INK, 20)
-            oval(eyes, (x * .89 - .019, -.407, .036), (.021, .01, .024), GLINT)
+            x = side * .146
+            oval(head, (.39 * side, 0, -.048), (.051, .063, .093), self.skin, 16)
+            oval(head, (x,-.327,-.017), (.111,.029,.059), shadow, 20)
+            oval(head, (x,-.337,.041), (.115,.034,.023), self.hair, 20).set_r(-side*9)
+            oval(eyes, (x,-.352,0), (.075,.019,.026), WHITE, 20)
+            oval(eyes, (x,-.37,0), (.029,.011,.027), INK, 16)
+            oval(eyes, (x-.009,-.381,.009), (.006,.004,.005), GLINT)
+            oval(lids, (x,-.365,0), (.083,.019,.032), self.skin, 16)
+            oval(lids, (x,-.384,-.004), (.071,.005,.004), INK)
         lids.set_z(-.014)
         lids.hide()
-        oval(head, (0, -.345, -.099), (.043, .047, .033), self.skin)
-        oval(head, (0, -.324, -.17), (.048, .015, .019), INK)
+        _build_lofted_mesh(head, "nose bridge", (
+            (-.146,0,0,0,-.35),(-.121,.052,.042,0,-.363),
+            (-.098,.046,.061,0,-.375),(.012,.032,.042,0,-.35),
+            (.089,0,0,0,-.32)), self.skin, 16)
+        oval(head, (0, -.312, -.18), (.094, .018, .008), INK)
         self.build_glasses(head)
         self.build_hair(head.attach_new_node("hair"))
         self.build_accessories(head, body)
@@ -364,6 +401,7 @@ class PlayableCharacter:
         if self.glasses_style == "none":
             return
         frame = head.attach_new_node("glasses-" + self.glasses_style)
+        frame.set_scale(.91,.921,.76)
         glass = surface("smoked lenses", (.66, .70, .75), .28)
         glass[0].set_base_color((.66, .70, .75, .10))
         for side in SIDES:
@@ -378,7 +416,7 @@ class PlayableCharacter:
                         points.append((cx + .018 * cos(a), cz + .018 * sin(a)))
             loop = [(side * .162 + x, -.444 + .034 * (side * .162 + x)**2, z - .014)
                     for x, z in points]
-            _build_swept_tube(frame, "rim", loop, .010, WIRE, closed=True)
+            _build_swept_tube(frame, "rim", loop, .006, WIRE, closed=True)
             _build_swept_tube(frame, "temple", [(side*.306, -.436, .009),
                 (side*.364, -.365, .012), (side*.399, -.18, .011),
                 (side*.424, -.045, -.008), (side*.423, .025, -.033)], .009, WIRE)
@@ -447,7 +485,7 @@ class Seth(PlayableCharacter):
     name, role = "Seth", "Mechanic"
     tagline = "20% wider oven and splice windows"
     glasses_style = "round"
-    primary_color = (.61, .245, .014)
+    primary_color = (.145, .115, .049)
     jaw_width = 1.06
     hair_profile = (-.02, .034, .055, 0, .55, 0, .84)
     hair_color = (.095, .038, .017)
@@ -480,7 +518,7 @@ class Sebastian(PlayableCharacter):
     """Sneaker with close cropped sides and a compact curly crown."""
     name, role = "Sebastian", "Sneaker"
     tagline = "25% quieter steps and slides  /  10% faster crouch"
-    primary_color = (.008, .14, .104)
+    primary_color = (.016, .083, .077)
     skin_color = (.63, .34, .185)
     jaw_width = 1.02
     hair_profile = (.48, .109, .074, 0, 0, 1.0, .49)
@@ -501,6 +539,11 @@ class Sebastian(PlayableCharacter):
         player.ghost = 5
         return True, "GHOST STEP!"
 
+    def build_accessories(self, head, body):
+        _build_lofted_mesh(body, "worn scarf", (
+            (.85,0,0,0,0),(.887,.246,.217,0,-.027),(.965,.235,.21,0,-.036),
+            (1.017,.204,.19,0,-.03),(1.04,0,0,0,0)), self.trim)
+
     def modify_noise_radius(self, radius):
         return radius * self.noise_multiplier
 
@@ -511,9 +554,9 @@ class Nick(PlayableCharacter):
     """Distractor with a narrower jaw, raised brows and windblown hair."""
     name, role = "Nick", "Distractor"
     tagline = "25% faster throws  /  quicker vaults"
-    primary_color = (.009, .079, .6)
+    primary_color = (.035, .067, .106)
     hair_profile = (.10, .117, .25, .43, 0, .12, .87)
-    hair_color = (.94, .58, .109)
+    hair_color = (.43, .285, .12)
     skin_color = (.95, .659, .457)
     bonus_ornaments = 2
     vault_duration = .34
@@ -559,10 +602,10 @@ class Dennis(PlayableCharacter):
     """Hauler with a chestnut fringe and a compact pack."""
     name, role = "Dennis", "Hauler"
     tagline = "18% faster recovery  /  only 5% gift slowdown"
-    primary_color = (.212, .009, .028)
+    primary_color = (.112, .019, .026)
     jaw_width = 1.10
     hair_profile = (-.035, .069, .29, -.32, 0, .22, .83)
-    hair_color = (.241, .084, .03)
+    hair_color = (.124, .054, .028)
     skin_color = (.69, .347, .184)
     glasses_style = "rectangle"
     stamina_regen_multiplier = 1.18

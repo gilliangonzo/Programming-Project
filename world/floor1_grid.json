@@ -171,14 +171,6 @@
         [
           28,
           36
-        ],
-        [
-          28,
-          32
-        ],
-        [
-          28,
-          28
         ]
       ]
     },
@@ -212,6 +204,85 @@
       "width": 4,
       "depth": 12,
       "hall_tiles": []
+    },
+    {
+      "id": "trophy",
+      "name": "West Trophy Hall",
+      "x": 0,
+      "y": 4,
+      "width": 8,
+      "depth": 8,
+      "hall_tiles": []
+    },
+    {
+      "id": "glass",
+      "name": "North Frosted Conservatory",
+      "x": 16,
+      "y": 24,
+      "width": 12,
+      "depth": 8,
+      "hall_tiles": [
+        [
+          20,
+          32
+        ],
+        [
+          24,
+          32
+        ],
+        [
+          16,
+          40
+        ],
+        [
+          12,
+          40
+        ],
+        [
+          8,
+          40
+        ],
+        [
+          20,
+          40
+        ],
+        [
+          24,
+          40
+        ],
+        [
+          28,
+          40
+        ],
+        [
+          32,
+          40
+        ],
+        [
+          32,
+          36
+        ],
+        [
+          32,
+          32
+        ],
+        [
+          32,
+          28
+        ],
+        [
+          32,
+          24
+        ],
+        [
+          28,
+          32
+        ],
+        [
+          28,
+          28
+        ]
+      ]
     }
   ],
   "doorways": [
@@ -316,9 +387,9 @@
       "orientation": "east-west"
     },
     {
-      "id": "pantry_east",
+      "id": "glass_east_arch",
       "connects": [
-        "pantry",
+        "glass",
         "east"
       ],
       "x": 30,
@@ -358,6 +429,72 @@
       "y": 10,
       "z": 1.2,
       "orientation": "north-south"
+    },
+    {
+      "id": "entry_trophy",
+      "connects": [
+        "entry",
+        "trophy"
+      ],
+      "x": 8,
+      "y": 6,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "trophy_dining",
+      "connects": [
+        "trophy",
+        "dining"
+      ],
+      "x": 2,
+      "y": 12,
+      "z": 1.2,
+      "orientation": "east-west"
+    },
+    {
+      "id": "kitchen_glass",
+      "connects": [
+        "kitchen",
+        "glass"
+      ],
+      "x": 10,
+      "y": 40,
+      "z": 1.2,
+      "orientation": "east-west"
+    },
+    {
+      "id": "east_glass",
+      "connects": [
+        "east",
+        "glass"
+      ],
+      "x": 32,
+      "y": 26,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "glass_gallery",
+      "connects": [
+        "glass",
+        "gallery"
+      ],
+      "x": 16,
+      "y": 30,
+      "z": 1.2,
+      "orientation": "north-south"
+    },
+    {
+      "id": "pantry_glass",
+      "connects": [
+        "pantry",
+        "glass"
+      ],
+      "x": 30,
+      "y": 36,
+      "z": 1.2,
+      "orientation": "east-west"
     }
   ],
   "hide_zones": [
@@ -394,6 +531,15 @@
       "type": "wardrobe",
       "x": 22,
       "y": 39.25,
+      "z": 0,
+      "access_facing": "south"
+    },
+    {
+      "id": "H5",
+      "room": "glass",
+      "type": "hiding_table",
+      "x": 22,
+      "y": 28,
       "z": 0,
       "access_facing": "south"
     }
@@ -490,6 +636,114 @@
       "x": 31.45,
       "y": 8,
       "z": 0
+    },
+    {
+      "id": "rack",
+      "x": 1,
+      "y": 5,
+      "z": 0,
+      "width": 0.55,
+      "depth": 0.55,
+      "height": 2
+    },
+    {
+      "id": "rack",
+      "x": 6,
+      "y": 11,
+      "z": 0,
+      "width": 0.55,
+      "depth": 0.55,
+      "height": 2
+    },
+    {
+      "id": "case",
+      "x": 3,
+      "y": 4.65,
+      "z": 0,
+      "width": 2,
+      "depth": 0.65,
+      "height": 1.72
+    },
+    {
+      "id": "case",
+      "x": 0.65,
+      "y": 9,
+      "z": 0,
+      "width": 0.65,
+      "depth": 2,
+      "height": 1.72
+    },
+    {
+      "id": "hutch",
+      "x": 8,
+      "y": 12.62,
+      "z": 0,
+      "width": 1.8,
+      "depth": 0.53,
+      "height": 1.4
+    },
+    {
+      "id": "hutch",
+      "x": 14,
+      "y": 0.6,
+      "z": 0,
+      "width": 1.75,
+      "depth": 0.55,
+      "height": 1
+    },
+    {
+      "id": "pot",
+      "x": 17,
+      "y": 25,
+      "z": 0,
+      "width": 0.58,
+      "depth": 0.58,
+      "height": 2
+    },
+    {
+      "id": "pot",
+      "x": 26,
+      "y": 30,
+      "z": 0,
+      "width": 0.58,
+      "depth": 0.58,
+      "height": 2
+    },
+    {
+      "id": "pot",
+      "x": 25,
+      "y": 25,
+      "z": 0,
+      "width": 0.58,
+      "depth": 0.58,
+      "height": 2
+    },
+    {
+      "id": "pot",
+      "x": 18,
+      "y": 31,
+      "z": 0,
+      "width": 0.58,
+      "depth": 0.58,
+      "height": 2
+    },
+    {
+      "id": "crate",
+      "x": 5,
+      "y": 11,
+      "z": 0,
+      "width": 0.68,
+      "depth": 0.65,
+      "height": 0.9
+    },
+    {
+      "id": "crate",
+      "x": 6,
+      "y": 5,
+      "z": 0,
+      "width": 0.68,
+      "depth": 0.65,
+      "height": 0.9
     }
   ],
   "player_spawn": {
@@ -554,8 +808,8 @@
     }
   ],
   "grid_size": [
-    8,
-    10
+    9,
+    11
   ],
   "yob_spawn": {
     "x": 30,
@@ -628,7 +882,11 @@
       0.01
     ]
   ],
-  "cursed_gift": [20, 37.6, 0],
+  "cursed_gift": [
+    20,
+    37.6,
+    0
+  ],
   "hazards": [
     [
       14,
@@ -675,6 +933,14 @@
     "east": [
       30,
       22
+    ],
+    "trophy": [
+      4,
+      8
+    ],
+    "glass": [
+      22,
+      28
     ]
   }
 }

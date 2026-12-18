@@ -153,7 +153,7 @@ class ChristmasRoom:
         data = GeomVertexData("ash", GeomVertexFormat.get_v3(), Geom.UH_static)
         vertices = GeomVertexWriter(data, "vertex")
         points = GeomPoints(Geom.UH_static)
-        for i in range(360):
+        for i in range(120):
             vertices.add_data3(self.rng.uniform(-4, 4), self.rng.uniform(-3.3, 2.8), self.rng.uniform(0, 4))
             points.add_vertex(i)
         points.close_primitive()

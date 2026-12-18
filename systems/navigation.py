@@ -24,13 +24,14 @@ class Routes:
     """Flood the reachable quarter-meter grid once per body size."""
 
     def __init__(self, collision, start, height, radius):
+        step = self.step = getattr(collision, "route_step", .25)
         self.links = {}
         pending = deque([start])
         tested = {start: True}
         while pending:
             x, y = point = pending.popleft()
             self.links[point] = []
-            for other in ((x + 0.25, y), (x - 0.25, y), (x, y + 0.25), (x, y - 0.25)):
+            for other in ((x + step, y), (x - step, y), (x, y + step), (x, y - step)):
                 if other not in tested:
                     tested[other] = not collision.blocked(*other, 0, height, radius)
                     if tested[other]:
@@ -39,7 +40,7 @@ class Routes:
                     self.links[point].append(other)
 
     def nearest(self, point):
-        snapped = tuple(round(v * 4) / 4 for v in point)
+        snapped = tuple(round(v / self.step) * self.step for v in point)
         if snapped in self.links:
             return snapped
         return min(self.links, key=lambda p: dist(p, point))
