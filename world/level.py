@@ -87,6 +87,11 @@ class Floor:
             batch.flatten_strong()
             batch.set_collide_mask(BitMask32.all_off())
 
+    def mount_frame(self, frame, x, y, heading, z, depth, roll):
+        """Coordinates mark a wall centerline. Seat the back against its finished face."""
+        frame.set_pos_hpr(x,y,z,heading,0,roll)
+        frame.set_y(frame,-(self.spec["wall_thickness"] + depth)/2)
+
     def room_at(self, p):
         tile = self.spec["tile_size"]
         return self.tiles.get((p[0] // tile, p[1] // tile))

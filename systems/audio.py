@@ -185,7 +185,7 @@ class Audio:
                     self.pan = False
         sound.set_volume(gain * volume * (1 if name == "ambience_drone" else self.sfx))
 
-    def play(self, name, source=None, loop=False, *, volume=1):
+    def play(self, name, source=None, loop=False, *, volume=1, pitch=None):
         if name not in self.paths or not self.base.sfxManagerList:
             return
         path = self.paths[name]
@@ -210,7 +210,9 @@ class Audio:
                 self.loop_keys.add(key)
             else:
                 self.loop_keys.discard(key)
-            if name in STEP_PITCH:
+            if pitch is not None or name == 'yob_jingle':
+                sound.set_play_rate(pitch or 1)
+            elif name in STEP_PITCH:
                 sound.set_play_rate(uniform(*STEP_PITCH[name]))
             self.mix(name, source, sound, volume)
             sound.play()

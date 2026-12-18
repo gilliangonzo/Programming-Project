@@ -258,7 +258,17 @@ class Lighting:
         spot = self.flashlight.node()
         if spot.get_shadow_buffer_size()[0] != size:
             spot.set_shadow_caster(True, size, size)
-        self.pipeline.msaa_samples = samples
+        if self.pipeline.msaa_samples != samples:
+            self.pipeline.msaa_samples = samples
+        # Scale only the HDR scene on Low. Keep text, menus and HUD at native size.
+        low = self.base.settings["quality"] == "LOW"
+        filters = self.pipeline._filtermgr
+        filters.sizes[0] = (5,6,1) if low else (1,1,1)
+        filters.resizeBuffers()
+        moon = self.base.yard.moon
+        resolution = 512 if low else 1024
+        if moon.get_shadow_buffer_size()[0] != resolution:
+            moon.set_shadow_caster(True,resolution,resolution)
         lens.set_far(far)
         self.pantry.hide() if not samples else self.pantry.show()
 
@@ -298,7 +308,7 @@ class Lighting:
         if self.base.state == 'JUMPSCARE':
             return 2
         if self.outside:
-            return 2 + int(self.flashlight_on)
+            return 3 + int(self.flashlight_on)
         return 1 + int(self.flashlight_on) + len(self.nearest) + self.extra
 
     def update(self, dt, motion):

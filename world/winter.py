@@ -17,8 +17,8 @@ from world.traversal import Hazards
 from world.estate import STONE
 from world.dressing import coal, cream, fir, gold, red
 
-SNOW = surface("Blue snow", (.68, .81, .96), .92)
-IRON = surface("Forged iron", (.036, .051, .079), .46, metallic=.57)
+from world import frost
+from world.frost import snow as SNOW, iron as IRON, stone as STONE
 LAMP = surface("Candle", (1, .59, .22), .25, emission=(4, 1.48, .31))
 FROST = surface("Frost", (.22, .36, .54), .39, emission=(.08, .14, .27))
 
@@ -73,7 +73,9 @@ class Yard:
                         self.models[name] = model, low, high
                 except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
                     print(f"Using procedural {name}: {exc}")
-        self.wood = game.floor.surfaces["wood"]
+        self.wood = frost.wood
+        self.halos = []
+        self.last_pool = -1
         self.static = self.root.attach_new_node("grounds")
         grounds = self.static
         for build in (self.terrain, self.enclosure, self.porch, self.scenery, self.landmarks):
@@ -99,14 +101,31 @@ class Yard:
             mark.hide()
             self.tracks.append(mark)
         self.root.set_light_off(3)
-        for light, color in ((AmbientLight("starlight"), (.095,.149,.25)),
-                             (DirectionalLight("moon"), (.33,.44,.63))):
+        for light, color in ((AmbientLight("starlight"), (.038,.056,.104)),
+                             (DirectionalLight("moon"), (.34,.49,.88))):
             light.set_color((*color, 1))
             node = self.root.attach_new_node(light)
-            node.set_hpr(35, -42, 0)
+            if isinstance(light,DirectionalLight):
+                self.moon = light
+                light.set_shadow_caster(True,1024,1024)
+                light.set_camera_mask(BitMask32.bit(2))
+                light.get_lens().set_film_size(61,61)
+                light.get_lens().set_near_far(1,102)
+                node.set_pos(15,-24,34)
+                node.look_at(-14,2,0)
             self.root.set_light(node, 4)
         self.fog = Fog("midwinter")
-        self.fog.set_color(.052, .087, .16)
+        self.fog.set_mode(Fog.M_exponential_squared)
+        self.fog.set_color(.009,.015,.044)
+        self.warm = self.root.attach_new_node(PointLight("nearest lantern"))
+        self.warm.node().set_attenuation((1,.24,.37))
+        self.root.set_light(self.warm,4)
+        self.mist = []
+        for i in range(4):
+            mist = soft_card(self.root,"spindrift",(.48,.63,.93,.045),unlit=True)
+            mist.set_billboard_point_eye()
+            mist.set_scale(1.43,1,.26)
+            self.mist.append(mist)
         self.fog.set_exp_density(.036)
         self.root.set_fog(self.fog, 4)
         self.snow = game.winter.snow.copy_to(self.root)
@@ -136,27 +155,8 @@ class Yard:
         return anchor
 
     def terrain(self):
-        points, faces = [], []
-        for j in range(57):
-            for i in range(57):
-                x, y = -36 + 44*i/56, -20 + 44*j/56
-                z = ground(x,y) - .025 + .024*sin(x*2+y)*cos(y)
-                points.append(Vec3(x,y,z))
-                k = j*57+i
-                if i and j:
-                    faces.extend(((k-58,k-57,k),(k-58,k,k-1)))
-        _smooth_mesh(self.static,"snowdrifts",points,faces,SNOW)
-        for i in range(47):
-            if i >= 41:
-                box(self.static, "lane", (-36.5-(i-41),2,-.055),(1.01,4,.1),SNOW)
-                continue
-            x = -35.5+i
-            if abs(x+14)>2:
-                box(self.static,"flagstone",(x,2,-.039),(.96,2.62,.09),STONE)
-        for i in range(29):
-            box(self.static,"crossing",(-14,-12+i,-.043),(2.52,.94,.091),STONE)
-        for i in range(5):
-            box(self.static,"gate lane",(-32,3.8+i,-.04),(2.4,.95,.09),STONE)
+        self.hiding.pockets = tuple(map(tuple, self.spec["snow_pockets"]))
+        self.pocket_heights = frost.terrain(self.static, self.hiding.pockets)
 
     def solid(self, x, y, width, depth):
         self.collision.add_box((x, y, 1), (width, depth, 4))
@@ -254,40 +254,32 @@ class Yard:
                 box(p, "sill", (7.67, y, z - .93), (.41, 1.81, .12), SNOW)
 
     def scenery(self):
-        rng = Random(79)
+        # Keep collision positions independent of foliage detail and model overrides.
+        placement = Random(79)
+        rng = Random(1984)
         for side in (-1, 1):
             for i in range(15):
                 x = -34.6 + i * 2.85
-                y = 2 + side * rng.uniform(18.5, 21)
-                h = rng.uniform(3.3, 6)
+                y = 2 + side * placement.uniform(18.5, 21)
+                h = placement.uniform(3.3, 6)
                 tree = self.place("snowy_pine", (x, y, -.1), h)
                 self.solid(x, y, .53, .53)
                 if tree:
-                    rod(tree, (0, 0, 0), (0, 0, h*.55), .18, self.wood)
-                    for level in range(4):
-                        r = h * (.24 - .036 * level)
-                        z = h * (.16 + .16 * level)
-                        turn(tree, (0, 0, z), [(0, 0), (0, r), (.19*r, .91*r),
-                             (.72*r, .62*r), (h*.36, .01)], fir, 18)
-                        turn(tree, (0, 0, z), [(.24*r, .92*r), (.59*r, .74*r),
-                             (h*.37, .015)], SNOW, 18)
-        # A second ridgeline beyond the ironwork breaks up the sky at the gate.
-        for i in range(22):
-            y = -11 + i * 1.23
-            if abs(y-2) < 2.3:
-                continue
-            h = rng.uniform(3.4, 7.4)
-            x = -37.7 - rng.random() * 4
-            oval(self.static, (x, y, -.55), (3.8, 2.1, .86), SNOW, 12)
-            rod(self.static, (x, y, 0), (x, y, .43*h), .14, self.wood)
-            for j in range(5):
-                z = h * (.16 + j*.13)
-                radius = h * (.175 - .024*j)
-                turn(self.static, (x, y, z), [(0, radius), (.09*h, .55*radius),
-                     (.32*h, .012)], fir, 10)
+                    frost.pine(tree,h,rng)
+        for i in range(24):
+            y = -18+i*1.78+rng.uniform(-.64,.64)
+            if abs(y-2)>2.5:
+                tree=self.place("snowy_pine",(-37-rng.random()*4,y,0),6)
+                if tree:
+                    frost.pine(tree,rng.uniform(4,9),rng)
         for x, y in ((2, -1.8), (-7, 5.7), (-6.1, 5.9)):
             self.solid(x, y, .84, .84)
+            frost.shadow(self.static,x,y,1.1)
             box(self.static, "crate", (x, y, .02), (.85, .85, .88), self.wood)
+            for dz in (.13,.34):
+                box(self.static,"iron hoop",(x,y,dz),(.876,.876,.046),IRON)
+            for dx in (-.44,.44):
+                box(self.static,"batten",(x+dx,y,.25),(.05,.83,.068),self.wood).set_p(23)
             box(self.static, "snow", (x, y, .49), (.88, .88, .09), SNOW)
             for offset in (-.3, .3):
                 box(self.static, "band", (x + offset, y, .02), (.05, .87, .91), IRON)
@@ -330,10 +322,10 @@ class Yard:
         self.solid(x,y,2.2,2.2)
         turn(p,(x,y,0),[(0,1.27),(.26,1.36),(.52,1.14),(.64,1.36),(.65,0)],STONE,22)
         rod(p,(x,y,.66),(x,y,2.22),.31,STONE,.13)
-        oval(p,(x,y,2.21),(.28,.28,.36),gold)
-        for i in range(7):
-            a=i*2*pi/7
-            oval(p,(x+2.6*cos(a),y+2.6*sin(a),0),(.76,.58,.48),SNOW)
+        turn(p,(x,y,2.14),[(-.11,.16),(0,.34),(.082,.35),(.11,.245),(.17,.24),(.54,.018)],IRON,32)
+        for z,r in ((.58,1.35),(1.08,.31),(1.88,.24),(2.19,.35)):
+            turn(p,(x,y,z),[(0,r),(.036,r+.045),(.069,r)],SNOW,36)
+        frost.shadow(p,x,y,2.4)
         self.power = self.root.attach_new_node("gatehouse power")
         for task in self.spec["task_anchors"]:
             x,y=task["x"],task["y"]
@@ -344,14 +336,14 @@ class Yard:
                 self.solid(x+dx,y+side*.8,.16,5.1)
             box(p,"back",(x,y+side*3.35,1.5),(4.5,.15,3),self.wood)
             self.solid(x,y+side*3.35,4.5,.15)
-            box(p,"eaves",(x,y+side*.76,3.07),(5,5.7,.28),SNOW)
+            frost.cabin(self,x,y,side)
             box(p,"station",(x,y+side*.92,.67),(1.4,.62,1.34),IRON)
             self.solid(x,y+side*.92,1.4,.62)
             sign=p.attach_new_node(title)
-            sign.set_pos(x,y-side*1.93,2.76)
+            sign.set_pos(x,y-side*1.93,3.19)
             sign.set_h(180 if side<0 else 0)
-            box(sign,"sign",(0,0,0),(3.6,.1,.52),IRON)
-            lettering(sign,title,(0,-.06,-.084),.24,(.87,.71,.48,1))
+            box(sign,"sign",(0,0,0),(2.86,.1,.46),IRON)
+            lettering(sign,title,(0,-.071,-.11),.31,(1,.88,.64,1))
             for j in (-1,0,1):
                 oval(p,(x+j*.38,y+side*.59,1.1),(.108,.065,.11),gold)
                 oval(self.power,(x+j*.63,y-side*1.85,2.4),(.12,.12,.12),LAMP)
@@ -372,20 +364,15 @@ class Yard:
                 if i==0:
                     box(p,"tool chest",(x+side*1.57,y-.39,.78),(.71,.83,1.56),self.wood)
                 else:
-                    for layer in range(3):
-                        rod(p,(x+side*1.17,y,.22+layer*.82),(x+side*1.17,y,2.35+layer*.82),
-                            1.01-layer*.16,fir,.01,12)
+                    tree = self.place("snowy_pine",(x+side*1.17,y,0),4.7)
+                    if tree:
+                        frost.pine(tree,4.8+.74*side+.42*i,Random(i*73+side+22))
                 if i==0:
                     self.solid(x+side*1.57,y-.39,.71,.83)
                 else:
                     self.solid(x+side*1.17,y,.68,1.14)
         for x,y in ((-22,2),(-6,2)):
-            sign=p.attach_new_node("directions")
-            sign.set_pos(x,y+1.65,1.48)
-            sign.set_h(90)
-            rod(sign,(0,0,-1.5),(0,0,.56),.065,self.wood)
-            box(sign,"map",(0,-.1,0),(3.7,.09,.92),IRON)
-            lettering(sign,"NORTH   /   IRON GATE\n< SHED      GENERATOR >",(0,-.16,.09),.19,(.9,.75,.48,1))
+            frost.signpost(self,p,x,y,lettering)
         rust = surface("corroded links", (.235,.096,.037),.65,metallic=.52)
         for i in range(18):
             link = self.exit_panel.attach_new_node("chain")
@@ -417,7 +404,7 @@ class Yard:
             run.audio.play("house_creak", volume=.4)
             run.audio.play("yob_jingle",run.yob.node)
         self.storm = max(0,self.storm-dt)
-        run.glint.show() if self.storm else run.glint.hide()
+        run.glint.show() if self.storm or 0 < run.yob.suspicion < 1 else run.glint.hide()
         self.fog.set_exp_density(.053 if self.storm else .036)
         self.update(self.time)
         player = self.game.player
@@ -427,7 +414,7 @@ class Yard:
         player.snow = not packed(x,y)
         run.noise.mask = .74 if self.storm else 1
         for enemy in run.active:
-            enemy.vision = .7 if self.storm else 1
+            enemy.vision = (.65 if enemy is run.yob else .7) if self.storm else 1
         if "T2" in run.tasks.done:
             self.power.show()
             self.power.set_color_scale(1,1,1,1)
@@ -460,6 +447,17 @@ class Yard:
             self.root.clear_light(light)
 
     def update(self, t):
+        eye = self.game.camera
+        for i,halo in enumerate(self.halos):
+            halo.set_scale(.92+.07*sin(13*t+i)+.055*sin(27*t))
+        if t < self.last_pool or t-self.last_pool >= .2:
+            self.last_pool = t
+            origin = eye.get_pos(self.root)
+            closest = min(self.halos,key=lambda h:(h.get_pos()-origin).length_squared())
+            self.warm.set_pos(closest.get_pos()+Vec3(0,0,-.55))
+        self.warm.node().set_color((7+.41*sin(15*t),2.36,.51,1))
+        for i,mist in enumerate(self.mist):
+            mist.set_pos(eye,1.3*sin(.58*t+i*3),2+i*.85,-.83+.32*sin(i+t))
         self.snow.set_shader_input("time", t * 3.1)
 
 
@@ -475,13 +473,13 @@ class HouseDetails:
         self.root.flatten_strong()
 
     def hang(self, floor, selected=None):
-        slots = iter(((8.29, 5, 90), (13.9, .29, 180), (15.71, 15, -90), (3.4, 35.71, 0)))
+        slots = iter(((5.8, 4, 180), (11.45, 0, 180), (16, 14.7, -90), (3.2, 36, 0)))
         for name, frame in self.prints.items():
             frame.detach_node()
             if selected and name != selected:
                 x, y, heading = next(slots)
                 frame.reparent_to(floor.root)
-                frame.set_pos_hpr(x, y, 1.61, heading, 0, 4 * sin(x))
+                floor.mount_frame(frame,x,y,heading,1.94,.06,3*sin(x))
 
     def poster(self, friend):
         frame = NodePath("missing-" + friend.name)

@@ -51,6 +51,44 @@ class Hand:
             oval(self.node, (-0.019, -0.026 - i * 0.022, -0.009), (0.022, 0.014, 0.027), self.skin)
         oval(self.node, (0.024, -0.044, 0.016), (0.021, 0.043, 0.019), self.skin)
         self.node.flatten_strong()
+        self.indoor = self.node.attach_new_node("indoor")
+        for child in self.node.get_children():
+            if child != self.indoor:
+                child.reparent_to(self.indoor)
+        self.outdoor = self.node.attach_new_node("outdoor")
+        self.outdoor.hide()
+        from graphics.frost import finish
+        from graphics.geometry import smooth_oval
+        shell = self.outdoor.attach_new_node("anodized")
+        shell.set_p(-90)
+        graphite = surface("graphite",(.074,.084,.103),.34,metallic=.74,emission=(.008,.009,.014))
+        leather = surface("leather",(.049,.036,.031),.77,emission=(.009,.006,.005))
+        turn(shell,(0,0,0),[(-.132,0),(-.132,.022),(-.126,.027),(-.11,.027),
+            (-.106,.024),(.02,.024),(.05,.041),(.107,.042),(.112,.039),
+            (.112,.034),(.093,.034),(.093,0)],graphite,64)
+        grip = turn(shell,(0,0,0),[(-.108,.026),(.023,.026)],finish("grip"),64)
+        from panda3d.core import GeomVertexRewriter
+        uv = GeomVertexRewriter(grip.node().modify_geom(0).modify_vertex_data(),"texcoord")
+        while not uv.is_at_end():
+            u,v = uv.get_data2()
+            uv.set_data2(u*2,v*12)
+        for z in (-.098,-.089,-.019,-.01,.005,.017,.028):
+            turn(shell,(0,0,z),[(0,.025),(.001,.027),(.004,.027),(.005,.025)],graphite,48)
+        smooth_oval(self.outdoor,(0,.003,.027),(.013,.016,.005),graphite,24)
+        for z,r in ((.031,.031),(.036,.034),(.041,.037)):
+            turn(shell,(0,0,z),[(0,r),(.0008,r+.001),(.002,r+.001)],finish("iron"),56)
+        for i in range(6):
+            turn(shell,(0,0,.048+i*.01),[(0,.04),(.002,.044),(.005,.044),(.007,.04)],
+                 brass if i==4 else graphite,56)
+        turn(shell,(0,0,.108),[(0,.033),(.002,.035),(.003,.033)],
+             surface("glass",(.29,.45,.54),.11,emission=(.23,.32,.42)),64)
+        smooth_oval(self.outdoor,(.02,-.084,-.068),(.052,.072,.065),self.sleeve,28)
+        smooth_oval(self.outdoor,(.013,-.061,-.032),(.043,.06,.046),leather,28)
+        for i in range(4):
+            smooth_oval(self.outdoor,(-.021,-.029-i*.021,-.014-i*.002),
+                        (.019,.014,.026),leather,24).set_r(-19)
+        smooth_oval(self.outdoor,(.021,-.047,.012),(.019,.044,.018),leather,26).set_r(21)
+        self.outdoor.flatten_strong()
         self.reset()
 
     def tint(self, character):

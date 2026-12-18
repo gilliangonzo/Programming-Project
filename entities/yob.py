@@ -1,5 +1,5 @@
 import logging
-from math import dist, pi, sin
+from math import cos, dist, pi, radians, sin
 
 import gltf
 from panda3d.core import NodePath, Vec3
@@ -63,6 +63,7 @@ class Enemy:
         self.vision = 1
         self.visible = False
         self.alert = 0
+        self.last_view = None
         self.next_scan = self.slot / 42
         if hasattr(self, "rig"):
             self.rig.eyes.show()
@@ -115,20 +116,42 @@ class Enemy:
             self.replan = 0
             self.state, self.target = "INVESTIGATE", point
 
-    def sees(self, point, eye, flashlight_on=True, crouched=False):
-        if crouched and not flashlight_on and self.floor.hiding.zone_at((*point, 0)) is not None:
+    def line_of_sight(self, point, eye, flashlight_on, crouched, *, flush=False):
+        delta = Vec3(point[0]-self.node.get_x(), point[1]-self.node.get_y(), 0)
+        d2 = delta.length_squared()
+        radius = self.sight_range(flashlight_on, crouched) * self.vision
+        if self.state == "CHASE":
+            radius += self.retention
+        if d2 > radius * radius:
             return False
-        delta = Vec3(point[0] - self.node.get_x(), point[1] - self.node.get_y(), 0)
-        if delta.length() > self.sight_range(flashlight_on, crouched) * self.vision:
+        limit = self.peripheral if d2 <= 81 else self.cone_limit
+        if flush and d2 > 2.4**2:
+            if self.state not in ("SEARCH", "INVESTIGATE") or d2 > 3.6**2:
+                return False
+            limit = .985
+        facing = self.node.get_quat().get_forward().dot(delta)
+        if not (flush and d2 <= 2.4**2) and (facing < 0 or facing*facing < limit*limit*d2):
             return False
-        if (
-            delta.length()
-            and self.node.get_quat().get_forward().dot(delta.normalized()) < self.cone_limit
-        ):
-            return False
-        return clear_view(
-            self.floor.collision.bounds, (*self.node.get_pos().xy, self.eye_height), (*point, eye)
-        )
+        return clear_view(self.floor.collision.bounds,
+                          (*self.node.get_pos().xy, self.eye_height), (*point, eye))
+
+    def sees(self, point, eye, flashlight_on=True, crouched=False, *, exposed=False):
+        if crouched and not flashlight_on and not exposed:
+            zone = self.floor.hiding.zone_at((*point, 0))
+            if zone is not None:
+                return (isinstance(zone, tuple) and self.kind == "the_yob"
+                        and self.line_of_sight(point, eye, False, True, flush=True))
+        return self.line_of_sight(point, eye, flashlight_on, crouched)
+
+    @property
+    def peripheral(self):
+        return self.cone_limit
+
+    retention = 0
+
+    def detected(self, dt, tracking, distance, player, audio):
+        self.spotted = self.spotted + dt if tracking else 0
+        return tracking and self.spotted >= self.reaction - 1e-8
 
     def blocked_door(self, goal, dt, player, audio):
         door = next(
@@ -190,27 +213,36 @@ class Enemy:
             self.breach_pause = max(0, self.breach_pause - dt)
             return False
         previously_visible = self.visible
-        if dist(pos, point) <= 6 or self.state == "CHASE":
-            self.visible = self.sees(
-                point, player.eye + player.body.get_z(), player.flashlight_on, player.crouched
-            )
-        elif self.clock >= self.next_scan:
-            self.visible = self.sees(
-                point, player.eye + player.body.get_z(), player.flashlight_on, player.crouched
-            )
+        distance = dist(pos, point)
+        snow = isinstance(zone, tuple)
+        tucked = snow and player.is_hidden
+        eye = player.eye + player.body.get_z()
+        if tucked and self.state == "CHASE" and self.kind == "the_yob":
+            # Remember a witnessed dive, never a subsequent hidden position.
+            if distance <= 12 and self.line_of_sight(point, eye, False, True):
+                self.inspection = zone
+                self.state, self.target = "INVESTIGATE", zone
+                self.replan = self.alert = self.lure = 0
+            else:
+                self.state, self.search = "SEARCH", 3.5
+        view = (zone, tucked, player.flashlight_on, player.crouched)
+        if (distance <= 6 or self.state == "CHASE" or self.clock >= self.next_scan
+                or view != self.last_view):
+            self.visible = self.sees(point, eye, player.flashlight_on, player.crouched,
+                                     exposed=snow and not tucked)
+            self.last_view = view
             self.next_scan = (int(self.clock * 14 - self.slot / 3) + 1 + self.slot / 3) / 14
         visible = self.visible
-        if zone != self.zone:
-            self.zone = zone
-            self.witnessed = (
-                zone is not None and dist(pos, point) < 2.5 and (visible or previously_visible)
-            )
-        if self.witnessed and dist(pos, point) > 2.5:
+        if snow:
+            self.witnessed = tucked and visible
+        elif zone != self.zone:
+            self.witnessed = zone is not None and distance < 2.5 and (visible or previously_visible)
+        elif distance > 2.5:
             self.witnessed = False
+        self.zone = zone
         protected = player.is_hidden and not self.witnessed
         tracking = (visible or self.witnessed) and not protected
-        self.spotted = self.spotted + dt if tracking else 0
-        noticed = tracking and self.spotted >= self.reaction - 1e-8
+        noticed = self.detected(dt, tracking, distance, player, audio)
         if self.react_to_sighting(dt, noticed and not self.lure, point, audio):
             return False
         lure = next(
@@ -314,6 +346,47 @@ class Enemy:
 
 
 class Yob(Enemy):
+    cone_limit = cos(radians(37))
+    peripheral = cos(radians(55))
+    retention = 6
+    reaction = .2
+
+    def sight_range(self, flashlight_on, crouched):
+        if getattr(self.floor, "outdoors", False):
+            return 32 if flashlight_on else (13 if crouched else 24)
+        return 18 if flashlight_on else (8 if crouched else 14)
+
+    def clear_suspicion(self):
+        self.spotted = self.suspicion = 0
+        self.inspection = None
+        self.visible = self.witnessed = False
+        self.last_view = self.zone = None
+        self.target = self.route[1]
+        self.destination = None
+        self.path.clear()
+
+    def detected(self, dt, tracking, distance, player, audio):
+        if self.witnessed and player.pocket:
+            self.alert = self.lure = 0
+        if not tracking or self.lure or self.alert:
+            self.spotted = self.suspicion = 0
+            return False
+        self.spotted += dt
+        delay = .2
+        if distance > 10:
+            delay = .93 + min(.17, (distance-10)*.009)
+            delay -= .24 if player.flashlight_on else 0
+            delay -= .14 if player.speed < .1 else 0
+        previous = self.suspicion
+        self.suspicion = min(1, previous + dt/delay)
+        if self.state == "CHASE" or self.witnessed:
+            self.suspicion = 1
+        elif distance > 10:
+            for threshold, gain in ((.01,.18),(.4,.33),(.76,.56)):
+                if previous < threshold <= self.suspicion:
+                    audio.play("yob_jingle", volume=gain, pitch=.82+threshold*.62)
+        return self.suspicion >= 1-1e-8
+
     eye_height = 1.75
     kind = "the_yob"
     hearing, sight, walk, stride = 1, 8, 1.15, 0.85
@@ -328,6 +401,7 @@ class Yob(Enemy):
 
     def reset(self):
         super().reset()
+        self.clear_suspicion()
         self.attack_remaining = self.momentum = 0
         self.chase_pose = 0
         self.step = self.stride
@@ -353,6 +427,12 @@ class Yob(Enemy):
         before = self.node.get_pos().xy
         stunned = self.stun > 0
         hit = super().update(dt, player, zone, noises, audio)
+        if stunned:
+            self.clear_suspicion()
+        if self.state != "INVESTIGATE" or self.inspection != self.target:
+            self.inspection = None
+        if self.visual and 0 < self.suspicion < 1:
+            self.visual.glint = self.suspicion
         speed = dist(before, self.node.get_pos().xy) / dt if dt else 0
         if self.state != "CHASE" or stunned or self.breach_pause:
             self.momentum = 0

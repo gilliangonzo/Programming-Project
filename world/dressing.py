@@ -274,11 +274,11 @@ class Dressing:
             box(gift, "wrap", (0, 0, 0), (0.32, 0.29, h), red if i % 2 else fir)
             box(gift, "ribbon", (0, 0, 0), (0.044, 0.302, h + 0.01), gold)
             box(gift, "ribbon", (0, 0, 0), (0.33, 0.05, h + 0.01), gold)
-        for x in ((cx - 1.450), (cx + 1.600), (cx + 2.870)):
+        # The wall behind the tree ends at x=28. The passage beyond stays clear.
+        for x,y,heading in ((24.84,12,0), (27.17,12,0), (32,10.54,-90)):
             frame = self.live.attach_new_node("portrait")
             frame.hide(BitMask32.bit(2))
-            frame.set_pos(x, cy + 0.6, 1.87)
-            frame.set_r(x * 17 % 16 - 8)
+            self.floor.mount_frame(frame,x,y,heading,1.89,.084,x * 17 % 10 - 5)
             art = frame.attach_new_node("painting")
             box(art, "frame", (0, 0, 0), (0.93, 0.084, 1.34), gold)
             box(art, "canvas", (0, -0.05, 0), (0.829, 0.04, 1.225), self.wood)

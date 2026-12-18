@@ -32,9 +32,11 @@ def finish_rooms(floor):
             box(p, "skylight", (x,y,3.46), (3.94,3.94,.045), GLASS)
             for i in (-1,0,1):
                 box(p, "mullion", (x+i,y,3.39), (.07,4,.13), coal)
-            for a in (-1,1):
-                for b in (-1,1):
-                    box(p,"slab",(x+a,y+b,.004),(1.98,1.98,.009),STONE)
+            # Leave the imported floor exposed. Border the glasshouse along solid walls.
+            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+                if (ix+dx,iy+dy) not in floor.tiles:
+                    box(p,"brass edging",(x+1.68*dx,y+1.68*dy,.003),
+                        (.038 if dx else 4, .038 if dy else 4, .006),gold)
         if room in ("dining","trophy","east") and ix % 2 == 1:
             box(p,"threadbare runner",(x,y,.012),(1.57,3.96,.012),red)
             for i in range(15):
@@ -61,7 +63,8 @@ def finish_rooms(floor):
                 rod(p,(0,0,1.48),(.29*side,0,1.84),.04,gold)
                 oval(p,(side*.16,0,1.01),(.13,.16,.62),coal)
         elif kind == "pot":
-            rod(p,(0,0,0),(0,0,.51),.18,STONE,.31)
+            rod(p,(0,0,0),(0,0,.51),.18,wood,.31)
+            rod(p,(0,0,.46),(0,0,.51),.318,gold)
             rod(p,(0,0,.5),(0,0,2),.05,wood,.016)
             for i in range(10):
                 rod(p,(0,0,.62+.12*i),((-.39 if i%2 else .39)*(1-i/14),.17*sin(i),.83+.11*i),.027,wood,.007)

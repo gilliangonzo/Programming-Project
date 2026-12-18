@@ -18,6 +18,7 @@ from entities.player import Player
 from graphics.lighting import Lighting
 from graphics.christmas import ChristmasRoom
 from systems.arrival import Arrival
+from systems.snow_dive import SnowDive
 from systems.ledger import Ledger, Ending
 from time import perf_counter
 from systems.round import Round
@@ -89,7 +90,8 @@ class Game(ShowBase):
         self.floor = self.house
         for enemy in self.outdoor.enemies:
             enemy.node.hide()
-        self.accept("e", self.ledger.toggle)
+        self.dive = SnowDive(self)
+        self.accept("e", self.interact)
         self.accept("e-up", self.release_e)
         self.accept("f3", self.toggle_stats)
         self.stats = self.hud.label(self.aspect2d, "", (1.32,0,.92),.036)
@@ -114,6 +116,16 @@ class Game(ShowBase):
             self.buttonThrowers[0].node().set_modifier_buttons(ModifierButtons())
             self.accept("f", self.toggle_flashlight)
         self.task_mgr.add(self.frame, "house-frame")
+
+    def interact(self):
+        if self.ledger.opened:
+            self.ledger.toggle()
+        elif self.state != 'PLAYING':
+            return
+        elif not self.dive.phase and self.ledger.nearby():
+            self.ledger.toggle()
+        else:
+            self.dive.interact()
 
     def release_e(self):
         self.block_e = False
@@ -212,6 +224,12 @@ class Game(ShowBase):
             self.player.hand.node.hide()
         else:
             self.player.hand.node.show()
+        if self.dive.phase:
+            self.player.hand.node.hide()
+            if state == "PLAYING" and self.dive.phase == "buried":
+                self.dive.mask.show()
+            else:
+                self.dive.mask.hide()
         if self.interactive:
             props = WindowProperties()
             props.set_cursor_hidden(state in ("PLAYING", "INTRO", "JUMPSCARE", "ESCAPING", "ENDING", "NOTE"))
@@ -222,9 +240,11 @@ class Game(ShowBase):
         self.selection.open()
 
     def load_level(self, level):
+        self.dive.reset()
         self.arrival.stop()
         self.ending.stop()
         self.ledger.opened = self.block_e = False
+        self.round.yob.clear_suspicion()
         self.round.scare.stop()
         self.round.escape.stop()
         self.round.breath.reset()
@@ -254,6 +274,11 @@ class Game(ShowBase):
         self.task_keys.clear()
         self.round.sabotage.limit = self.preset[3]
         self.round.reset()
+        hand = self.player.hand
+        hand.indoor.hide() if level == 2 else hand.indoor.show()
+        hand.outdoor.show() if level == 2 else hand.outdoor.hide()
+        if level == 2:
+            self.dive.prepare()
         self.yard.flashlight(level == 2 and self.player.flashlight_on)
         if level == 2:
             self.lighting.dust.hide()
@@ -288,7 +313,7 @@ class Game(ShowBase):
 
     def use_ability(self):
         p = self.player
-        if self.state != "PLAYING" or self.round.hitstop:
+        if self.state != "PLAYING" or self.dive.phase or self.round.hitstop:
             return
         if p.cooldown:
             p.toast = "RECHARGING"
@@ -369,13 +394,13 @@ class Game(ShowBase):
             self.transition(self.previous)
 
     def toss(self):
-        if self.state == "PLAYING":
+        if not self.dive.phase and self.state == "PLAYING":
             before = self.round.ornaments.held
             self.round.ornaments.toss(self.player)
             self.round.thrown += before - self.round.ornaments.held
 
     def drop_gift(self):
-        if self.state == "PLAYING":
+        if not self.dive.phase and self.state == "PLAYING":
             self.round.gift.drop(self.player)
 
     def task_key(self, key):
@@ -385,7 +410,7 @@ class Game(ShowBase):
             self.task_keys.append(key)
 
     def toggle_flashlight(self):
-        if self.state == "PLAYING" and not self.player.flash:
+        if not self.dive.phase and self.state == "PLAYING" and not self.player.flash:
             self.lighting.toggle_flashlight()
             if self.level == 2:
                 self.lighting.dust.hide()
@@ -455,10 +480,16 @@ class Game(ShowBase):
             return task.cont
         if self.round.punch:
             self.round.update_punch(dt)
-        if self.interactive:
+        down = self.mouseWatcherNode.is_button_down if self.interactive else None
+        if self.dive.phase:
+            left = right = False
+            if self.interactive and self.dive.phase == "buried":
+                self.mouse_look()
+            self.dive.update(dt)
+        elif self.interactive:
             self.mouse_look()
-            down = self.mouseWatcherNode.is_button_down
             left, right, forward, back = (down(key) for key in self.movement_keys)
+            previous = self.player.body.get_pos()
             self.player.move(
                 dt,
                 int(right) - int(left),
@@ -469,23 +500,27 @@ class Game(ShowBase):
                 turn=down(KeyboardButton.ascii_key("x")),
                 glance=down(KeyboardButton.ascii_key("c")) or down(MouseButton.two()),
             )
+            if self.level == 2:
+                self.dive.skirt_piles(previous)
         else:
             left = right = False
         self.lighting.update(dt, self.player.motion)
-        self.player.is_hidden = self.hiding.is_hidden(
-            self.player.body.get_pos(),
-            crouched=self.player.crouched,
-            flashlight_on=self.lighting.flashlight_on,
-        )
-        self.round.update(dt, self.interactive and not self.block_e and down(KeyboardButton.ascii_key("e")), self.task_keys)
+        self.player.cover(self.hiding)
+        self.round.update(dt, self.interactive and not self.dive.phase and not self.block_e and down(KeyboardButton.ascii_key("e")), self.task_keys)
         self.task_keys.clear()
         if self.state == "PLAYING":
-            if not self.round.tasks.active and self.ledger.nearby():
+            prompt = self.round.ui.prompt.node()
+            if self.dive.phase:
+                prompt.set_text("[E] JUMP OUT OF SNOW" if self.dive.phase == "buried" else "")
+            elif not self.round.tasks.active and self.ledger.nearby():
                 self.round.ui.prompt.node().set_text("[E] READ LEDGER PAGE")
-            self.player.hand.update(
-                dt, self.player, int(right) - int(left), self.player.sprinting, self.camLens,
-                chased=self.round.yob in self.round.active and self.round.yob.state == "CHASE",
-            )
+            elif self.dive.nearby() and not self.round.tasks.prompt.startswith("[E]"):
+                prompt.set_text("[E] DIVE INTO SNOW")
+            if not self.dive.phase:
+                self.player.hand.update(
+                    dt, self.player, int(right) - int(left), self.player.sprinting, self.camLens,
+                    chased=self.round.yob in self.round.active and self.round.yob.state == "CHASE",
+                )
         self.player.is_hidden &= not any(e.witnessed for e in self.round.active)
         self.hud.update(self.player.stamina, self.player.is_hidden)
         return task.cont

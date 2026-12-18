@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from panda3d.core import ClockObject, Fog, GeomVertexReader, Shader, load_prc_file_data
+from panda3d.core import ClockObject, Fog, Point3, GeomVertexReader, Shader, load_prc_file_data
 
 from engine.game import Game
 from engine.settings import PRESETS, load
@@ -21,6 +21,15 @@ from graphics.textures import surfaces
 from systems.navigation import clear_view
 from systems.synth_audio import DURATIONS, RATE, library
 from world.level import MODULES, Floor
+
+
+def check_mount(floor, frame, width, height, depth):
+    # All four corners must meet solid wall within a centimetre of the backing.
+    for x in (-width/2, width/2):
+        for z in (-height/2, height/2):
+            front, back = (floor.root.get_relative_point(frame, Point3(x, depth/2 + offset, z))
+                           for offset in (-.01, .01))
+            assert not clear_view(floor.collision.bounds, front, back), (frame, front)
 
 
 def check_vectors():
@@ -677,6 +686,8 @@ def check_horror(g):
     r.noise.events.clear()
     boss.reset()
 
+    for portrait, _ in f.decor.portraits:
+        check_mount(f, portrait, .93, 1.34, .084)
     frame, eyes = f.decor.portraits[0]
     light = g.lighting.flashlight
     target = frame.get_pos(f.root)
@@ -857,6 +868,9 @@ def check_chase_and_polish(g, counts):
     boss.node.set_pos(13, 6, 0)
     boss.node.look_at(15, 6, 0)
     p.body.set_pos(15.5, 6, 0)
+    for _ in range(6):
+        assert not boss.update(.03, p, None, [], r.audio)
+        assert boss.state != "CHASE"
     first = boss.node.get_pos()
     assert not boss.update(.03, p, None, [], r.audio)
     slower = (boss.node.get_pos() - first).length() / .03
@@ -983,6 +997,8 @@ def check_arrival_and_skills(g, counts):
         reports.update(friend.get_incident_report(k) for k in ("the_yob", "gingerbread_henchman"))
         frames = {key for key, node in g.details.prints.items() if node.get_parent()}
         assert frames == {c.name for c in CHARACTER_CLASSES if c is not cls}
+        for name in frames:
+            check_mount(g.house, g.details.prints[name], 1.14, 1.51, .06)
         for key in ("escape", "space", None):
             g.play(arrival=True)
             assert g.arrival.guest.get_name() == friend.name
@@ -1063,6 +1079,107 @@ def check_arrival_and_skills(g, counts):
     print("PASS: enclosed yard, 4 arrival beats, both skips, 5 abilities, cooldown pause/reset, posters and reports")
 
 
+def check_snow(g, grid):
+    r, p, f = g.round, g.player, g.floor
+    boss = r.yob
+    assert len(f.hiding.pockets) == 14
+    for center in f.hiding.pockets:
+        assert center in grid.links and center in boss.routes.links, center
+        assert 1.3 < f.pocket_heights[center] < 1.65
+        assert f.hiding.snow_at((*center,0)) == center
+        for a in spec_points(f.spec):
+            assert dist(center,a) >= 2.4, (center,a)
+
+    def aim(at, meters):
+        boss.node.set_pos(at[0]-meters, at[1],0)
+        boss.node.look_at(*at,0)
+
+    point = (2,-3)
+    for storm in (False, True):
+        f.time = f.next_storm if storm else 0
+        f.weather(.01,r)
+        for lit,low,base in ((True,False,32),(False,False,24),(False,True,13)):
+            radius = base * (.65 if storm else 1)
+            aim(point,radius-.01)
+            assert boss.sees(point,1.6,lit,low), (lit,low,storm)
+            aim(point,radius+.05)
+            assert not boss.sees(point,1.6,lit,low)
+            boss.state = "CHASE"
+            assert boss.sees(point,1.6,lit,low)
+            boss.state = "PATROL"
+    f.weather(8,r)
+    p.body.set_pos(*point,0)
+    aim(point,24)
+    for _ in range(8):
+        boss.update(.05,p,None,[],r.audio)
+    assert 0 < boss.suspicion < 1 and boss.state != "CHASE"
+    for _ in range(9):
+        boss.update(.05,p,None,[],r.audio)
+    assert boss.state == "CHASE"
+    boss.reset()
+    hole = (-10,-1)
+    def press():
+        g.messenger.send("e")
+        g.messenger.send("e-up")
+
+    def dive():
+        p.body.set_pos_hpr(-8,-1,0,90,0,0)
+        p.sprinting = True
+        press()
+        assert g.dive.phase == "in" and not p.is_hidden
+        g.dive.update(.38)
+        assert g.dive.actor.get_parent() == f.root and g.dive.actor.get_z() > 0
+        g.dive.update(.5)
+        p.cover(f.hiding)
+        assert p.is_hidden and g.dive.phase == "buried" and not p.flashlight_on
+        assert not g.dive.mask.is_hidden() and not g.dive.actor.get_parent()
+
+    p.body.set_pos(*hole,0)
+    p.eye = p.crouched_eye
+    g.toggle_flashlight()
+    p.cover(f.hiding)
+    assert not p.is_hidden
+    g.toggle_flashlight()
+    dive()
+    g.toggle_pause()
+    assert g.dive.mask.is_hidden()
+    g.resume()
+    assert not g.dive.mask.is_hidden()
+    press()
+    assert g.dive.phase == "out" and not p.is_hidden
+    g.dive.update(.7)
+    assert not g.dive.phase and p.flashlight_on and g.dive.mask.is_hidden()
+    assert dist(p.body.get_pos().xy,hole)>2 and g.camera.get_transform().is_identity()
+    dive()
+    for d in (15,8,4):
+        aim(hole,d)
+        assert not boss.sees(hole,p.eye,False,True)
+        assert boss.sees(hole,1.65,False,False)
+        assert boss.sees(hole,p.eye,True,True)
+    scout = r.enemies[1]
+    scout.node.set_pos(-12,-1,0)
+    scout.node.look_at(*hole,0)
+    assert not scout.sees(hole,p.eye,False,True)
+    aim(hole,8)
+    boss.state = "CHASE"
+    boss.update(.02,p,hole,[],r.audio)
+    assert boss.state == "INVESTIGATE" and boss.inspection == boss.target == hole
+    assert boss.path and not boss.visible
+    aim(hole,2)
+    boss.update(.02,p,hole,[],r.audio)
+    assert boss.witnessed and boss.state == "CHASE"
+    g.messenger.send("r")
+    assert not boss.suspicion and not boss.inspection and boss.target == boss.route[1]
+    assert g.hud.frost.is_hidden() and not p.is_hidden and not p.pocket
+    assert not g.dive.phase and g.dive.mask.is_hidden()
+    print("PASS: 14 snow pockets, ranges, chase retention, warning, inspection, flush and retry")
+
+
+def spec_points(spec):
+    for a in spec["doorways"] + spec["task_anchors"]:
+        yield a["x"],a["y"]
+
+
 def audit_campaign(g):
     from systems.navigation import Routes
     from systems.ledger import PAGES
@@ -1100,6 +1217,7 @@ def audit_campaign(g):
                 assert f.hiding.is_hidden((x,y,0), crouched=True, flashlight_on=False)
                 r.yob.node.set_pos_hpr(x,y-1,0,0,0,0)
                 assert not r.yob.sees((x,y),.85,False,True)
+            check_snow(g,grid)
             print("PASS: five ledger pages, outdoor flood fill",len(grid.links),"samples, four shelters")
             r.finish(r.yob)
             r.scare.update(2)
@@ -1111,7 +1229,7 @@ def audit_campaign(g):
             assert 28 <= f.next_storm <= 38
             f.time = f.next_storm
             f.weather(.01, r)
-            assert r.noise.mask < 1 and r.yob.vision == .7
+            assert r.noise.mask < 1 and r.yob.vision == .65
         g.messenger.send("f3")
         mode = g.clock.get_mode()
         g.clock.set_mode(ClockObject.M_non_real_time)
@@ -1394,7 +1512,7 @@ def verify(g):
             finally:
                 g.clock.set_mode(mode)
             fps = 300 / (perf_counter() - start)
-            assert fps >= 60, fps
+            # Check the performance budget after all gameplay regressions have run.
             assert not r.finished
             print(
                 g.win.gsg.driver_renderer,
@@ -1405,6 +1523,8 @@ def verify(g):
             )
         if cycle % 2:
             r.yob.node.set_pos(26, 9.5, 0)
+            r.yob.node.look_at(*p.body.get_pos().xy, 0)
+            r.yob.state = 'CHASE'
             r.update(0.01, False)
             assert r.finished
             check_scare(g, r.yob)
@@ -1429,6 +1549,8 @@ def verify(g):
     print(
         "PASS: task escalation, unlock, escape, Yob kill and 3 resets with stable node/light/collision counts"
     )
+
+    return fps
 
 
 if __name__ == "__main__":
@@ -1459,8 +1581,9 @@ if __name__ == "__main__":
     if all(m in game.house.models for m in ("wall", "floor", "doorway")):
         assert pieces >= 2000
     try:
-        verify(game)
+        chase_fps = verify(game)
         audit_campaign(game)
+        assert chase_fps >= 60, chase_fps
     finally:
         game.destroy()
         temp.cleanup()

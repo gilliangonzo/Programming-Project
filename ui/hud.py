@@ -45,7 +45,12 @@ class Hud:
             (-0.102, 0.102, -0.854, -0.805),
             (0.025, 0.065, 0.055, 0.81),
         )
-        self.label(self.hidden, "HIDDEN", (0, 0, -0.841), 0.034)
+        self.cover_label = self.label(self.hidden, "HIDDEN", (0, 0, -0.841), 0.034)
+        self.frost = card(self.hidden, "snow fringe", (-1,1,-1,2.3), (.54,.78,1,.49))
+        self.frost.set_texture(vignette_texture())
+        self.frost.set_bin("fixed", -8)
+        self.frost.set_depth_write(False)
+        self.frost.set_depth_test(False)
         self.count = self.label(self.live, "", (0, 0, -0.937), 0.034)
         self.notice = self.label(self.live, "", (0, 0, 0.57), 0.039)
         self.ability = self.live.attach_new_node("class-ability")
@@ -88,3 +93,10 @@ class Hud:
         self.charge.set_sx(max(.001, self.player.charge))
         self.stamina.set_sx(max(0.001, stamina))
         self.hidden.show() if hidden else self.hidden.hide()
+        if hidden and p.pocket:
+            self.frost.set_sx(self.live.get_parent().get_sx() ** -1)
+            self.frost.show()
+            self.cover_label.node().set_text_color(.59,.87,1,1)
+        else:
+            self.frost.hide()
+            self.cover_label.node().set_text_color(.82,.86,.81,.85)

@@ -49,6 +49,7 @@ class Player:
         self.hp = 2
         self.burst = self.safe_time = 0
         self.snow = False
+        self.pocket = None
         self.charge = 1.0
         self.cooldown = self.ghost = self.flash = self.wind = self.toast_time = 0
         self.power_pitch = False
@@ -69,6 +70,11 @@ class Player:
     @property
     def crouched(self):
         return self.slide > 0 or self.eye <= self.crouched_eye + 0.025
+
+    def cover(self, hiding):
+        zone = hiding.zone_at(self.body.get_pos())
+        self.is_hidden = (zone is not None and self.crouched and not self.flashlight_on
+                          and (not isinstance(zone, tuple) or self.pocket == zone))
 
     def look(self, dx, dy):
         self.body.set_h((self.body.get_h() - dx * self.LOOK_SENSITIVITY + 180) % 360 - 180)
