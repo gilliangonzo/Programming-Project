@@ -1,4 +1,6 @@
 import json
+
+from entities.characters import CHARACTER_CLASSES
 import logging
 from math import isfinite
 
@@ -6,7 +8,7 @@ PRESETS = {"LOW": (512, 0, 26, 6), "MEDIUM": (1024, 2, 34, 12), "HIGH": (1024, 4
 RANGES = {"sensitivity": (0.2, 2.5), "volume": (0, 1), "fov": (65, 95)}
 DEFAULTS = {"sensitivity": 1.0, "volume": 1.0, "fov": 78, "quality": "MEDIUM", "fps": False}
 RANGES.update(sfx=(0, 1), brightness=(0.5, 1.6))
-DEFAULTS.update(sfx=1.0, brightness=1.0, fullscreen=False)
+DEFAULTS.update(selected_character="Paul", sfx=1.0, brightness=1.0, fullscreen=False)
 
 
 def load(path):
@@ -16,6 +18,8 @@ def load(path):
     except (OSError, ValueError):
         return settings
     if isinstance(data, dict):
+        if data.get("selected_character") in [cls.name for cls in CHARACTER_CLASSES]:
+            settings["selected_character"] = data["selected_character"]
         for key, (lo, hi) in RANGES.items():
             value = data.get(key)
             if type(value) in (int, float) and lo <= value <= hi and isfinite(value):

@@ -159,6 +159,12 @@ class Round:
         game = self.game
         player = game.player
         self.elapsed += dt
+        if player.flashlight_on:
+            player.charge = max(0, player.charge - player.character.modify_flashlight_drain(dt / 180))
+            if not player.charge:
+                game.toggle_flashlight()
+        else:
+            player.charge = min(1, player.charge + dt / 30)
         player.burst = max(0, player.burst - dt)
         self.noise.traversal(dt, player, game.floor.hazards, self.audio)
         self.step_delay = max(0, self.step_delay - dt)
@@ -166,7 +172,7 @@ class Round:
             self.step -= player.distance
         if self.step < 0:
             self.step += 0.78
-            self.noise.emit_noise(player.body.get_pos(), player.step_radius)
+            self.noise.emit_noise(player.body.get_pos(), player.character.modify_noise_radius(player.step_radius))
             if player.distance and not self.step_delay:
                 self.audio.play("footstep_wood")
                 self.step_delay = 0.154
@@ -327,6 +333,10 @@ class Round:
         self.heartbeat = False
         self.step_delay = self.warning = 0
         self.ornaments.reset()
+        character = game.player.character
+        self.ornaments.held = character.bonus_ornaments
+        self.sabotage.held = character.bonus_wire_kits
+        self.tasks.configure_windows(character)
         self.active = [self.enemies[1]]
         self.yob.walk, self.yob.hearing = Yob.walk, Yob.hearing
         self.audio.play("ambience_drone", loop=True)

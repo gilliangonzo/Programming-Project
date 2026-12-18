@@ -20,6 +20,8 @@ from graphics.christmas import ChristmasRoom
 from systems.round import Round
 from ui.hud import Hud
 from ui.menus import Menus
+from ui.selection import Selection
+from entities.characters import create_character
 from ui.objectives import Objectives
 from world.level import Floor
 
@@ -51,6 +53,7 @@ class Game(ShowBase):
         )
         self.player = Player(self.render, self.camera, self.floor.spec, self.floor.collision)
         self.player.hand = Hand(self.player, self.floor)
+        create_character(self.settings["selected_character"]).apply_to_player(self.player)
         self.lighting = Lighting(self, self.player, self.floor.spec["props"])
         self.hiding = self.floor.hiding
         self.hud = Hud(self)
@@ -62,6 +65,7 @@ class Game(ShowBase):
         self.movement_keys = tuple(KeyboardButton.ascii_key(key) for key in "adws")
         self.round = Round(self, project_root / "assets")
         self.menus = Menus(self)
+        self.selection = Selection(self)
         self.hud.objectives = Objectives(self)
         self.winter = ChristmasRoom(self)
         self.windowed_size = (self.win.get_x_size(), self.win.get_y_size())
@@ -136,7 +140,11 @@ class Game(ShowBase):
             self.win.request_properties(props)
         self.reset_pointer = True
 
+    def choose_character(self):
+        self.selection.open()
+
     def main_menu(self):
+        self.selection.close()
         self.round.reset()
         self.transition("MENU")
         self.menu_time = 0
@@ -146,6 +154,7 @@ class Game(ShowBase):
             enemy.node.hide()
 
     def play(self):
+        self.selection.close()
         self.winter.hide()
         self.task_keys.clear()
         self.round.reset()
@@ -185,7 +194,9 @@ class Game(ShowBase):
             self.toggle_pause()
 
     def toggle_pause(self):
-        if self.in_settings:
+        if self.selection.stage:
+            self.selection.back()
+        elif self.in_settings:
             self.close_settings()
         elif self.state == "PAUSED":
             self.resume()
@@ -260,6 +271,8 @@ class Game(ShowBase):
         if self.state == "MENU":
             self.menu_time += self.clock.get_dt()
             self.winter.update(self.menu_time)
+            if self.selection.stage:
+                self.selection.update(self.clock.get_dt())
             return task.cont
         if self.state == "INTRO":
             self.advance_intro(self.clock.get_dt())

@@ -85,7 +85,7 @@ class Ornaments:
             self.held -= 1
             ball.set_pos(player.view.get_pos(self.floor.root))
             ball.show()
-            self.flights[i] = player.view.get_quat(self.floor.root).get_forward() * 8 + Vec3(
+            self.flights[i] = player.view.get_quat(self.floor.root).get_forward() * player.character.modify_throw_speed(8) + Vec3(
                 0, 0, 2
             )
             break

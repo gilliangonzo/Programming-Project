@@ -34,6 +34,8 @@ class Hud:
         self.stamina = card(
             self.meter, "stamina-fill", (0, 0.34, -0.888, -0.880), (0.81, 0.78, 0.67, 0.8)
         )
+        self.charge = card(self.live, "charge", (0, .34, -.905, -.899), (.95, .68, .32, .77))
+        self.charge.set_x(-.17)
         self.stamina.set_x(-0.17)
         self.hidden = self.live.attach_new_node("cover-status")
         card(
@@ -64,5 +66,6 @@ class Hud:
         self.stamina.set_color_scale(
             1, 1 - 0.32 * self.player.effort, 1 - 0.48 * self.player.effort, 1
         )
+        self.charge.set_sx(max(.001, self.player.charge))
         self.stamina.set_sx(max(0.001, stamina))
         self.hidden.show() if hidden else self.hidden.hide()

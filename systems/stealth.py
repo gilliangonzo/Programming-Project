@@ -38,7 +38,7 @@ class Noise:
     def traversal(self, dt, player, hazards, audio):
         if player.scrape or player.landed:
             audio.play("slide_scrape" if player.scrape else "vault_thud")
-            self.emit_noise(player.body.get_pos(), 9 if player.scrape else 8)
+            self.emit_noise(player.body.get_pos(), player.character.modify_noise_radius(9) if player.scrape else 8)
         hazards.update(dt, player, self, audio)
 
     def emit_noise(self, pos, radius, *, kind=None):

@@ -7,6 +7,8 @@ class Tasks:
     TARGET_SWITCHES = (True, False, True)
     PRESSURE_ZONE = (0.57, 0.73)
     SPLICE_ZONE = (0.55, 0.69)
+    pressure_zone = PRESSURE_ZONE
+    splice_zone = SPLICE_ZONE
     PROMPTS = {"T1": "HOLD TO PRESSURIZE", "T2": "OPEN BREAKER", "T3": "HOLD TO CHARGE LIGHTS"}
 
     def __init__(self, floor, noise, audio):
@@ -21,6 +23,16 @@ class Tasks:
         self.exit = (door["x"], door["y"])
         self.unlocked = False
         self.reset()
+
+    def configure_windows(self, character):
+        """Expand around each target without changing the needle speed."""
+        def adjusted(zone):
+            center = sum(zone) / 2
+            half = character.modify_task_tolerance(zone[1] - zone[0]) / 2
+            return center - half, center + half
+
+        self.pressure_zone = adjusted(Tasks.PRESSURE_ZONE)
+        self.splice_zone = adjusted(Tasks.SPLICE_ZONE)
 
     def reset(self):
         if self.unlocked:
@@ -111,7 +123,7 @@ class Tasks:
             if held:
                 self.phase += dt * 1.06
             elif released:
-                if self.PRESSURE_ZONE[0] <= self.needle <= self.PRESSURE_ZONE[1]:
+                if self.pressure_zone[0] <= self.needle <= self.pressure_zone[1]:
                     self.score(point)
                 else:
                     self.audio.play("steam_vent", self.sources["T1"])
@@ -121,7 +133,7 @@ class Tasks:
             if held:
                 self.phase += dt * 0.98
                 if "space" in keys:
-                    if self.SPLICE_ZONE[0] <= self.needle <= self.SPLICE_ZONE[1]:
+                    if self.splice_zone[0] <= self.needle <= self.splice_zone[1]:
                         self.score(point)
                     else:
                         self.spark = 0.19

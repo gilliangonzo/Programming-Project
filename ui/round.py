@@ -2,7 +2,6 @@ from math import cos, sin, tau
 
 from panda3d.core import LineSegs
 
-from systems.tasks import Tasks
 from ui.hud import Hud, card
 
 
@@ -35,14 +34,13 @@ class RoundUI:
             for i in range(3)
         ]
         self.pressure = self.panel.attach_new_node("pressure")
-        left, width = -0.36, 0.72
+        left = -0.36
         card(self.pressure, "unsafe", (left, -left, -0.165, -0.105), (0.42, 0.12, 0.1, 1))
-        lo, hi = (left + width * t for t in Tasks.PRESSURE_ZONE)
-        card(self.pressure, "safe", (lo, hi, -0.165, -0.105), (0.24, 0.57, 0.34, 1))
+        self.safe = card(self.pressure, "safe", (0, 1, -0.165, -0.105), (0.24, 0.57, 0.34, 1))
         self.needle = card(self.pressure, "needle", (-0.007, 0.007, -0.184, -0.086), (0.94, 0.88, 0.73, 1))
         self.splice = self.panel.attach_new_node("splice")
         self.splice.set_z(-0.115)
-        ring(self.splice, "target-ring", 0.091, (0.35, 0.72, 0.43, 1))
+        self.targets = [ring(self.splice, "target-ring", .16, (.35, .72, .43, 1)) for _ in range(2)]
         self.pulse = ring(self.splice, "charge-ring", 0.16, (0.94, 0.81, 0.52, 1))
         self.spark = card(self.panel, "spark", (-0.43, 0.43, -0.265, 0.015), (0.6, 0.8, 1, 0.25))
 
@@ -73,10 +71,15 @@ class RoundUI:
         elif station == "T1":
             title = "OVEN PRESSURE"
             detail = f"{tasks.saved.get(station, 0)} / 3   Release E in the green"
+            lo, hi = tasks.pressure_zone
+            self.safe.set_x(-.36 + .72 * lo)
+            self.safe.set_sx(.72 * (hi - lo))
             self.needle.set_x(-0.36 + 0.72 * tasks.needle)
         else:
             title = "TANGLED LIGHTS"
-            detail = f"{tasks.saved.get(station, 0)} / 3   Space when rings align"
+            detail = f"{tasks.saved.get(station, 0)} / 3   Space between green rings"
+            for ring_node, bound in zip(self.targets, tasks.splice_zone):
+                ring_node.set_scale(1 - .70 * bound)
             self.pulse.set_scale(1 - 0.70 * tasks.needle)
         if self.title.node().get_text() != title:
             self.title.node().set_text(title)

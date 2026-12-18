@@ -64,7 +64,7 @@ class Menus:
         card(main, "crimson-line", (-1.47, -0.24, 0.168, 0.175), CRIMSON)
         self.text(main, "A  DARK  CHRISTMAS  NIGHTMARE", -1.465, 0.084, 0.052, GOLD)
         for i, (label, fn) in enumerate((
-            ("PLAY", g.play), ("HOW TO PLAY", g.help_page),
+            ("PLAY", g.choose_character), ("HOW TO PLAY", g.help_page),
             ("SETTINGS", g.settings_page), ("QUIT", g.userExit)
         )):
             self.button(main, label, -1.455, -0.139 - i * 0.158, fn, 0.077)
@@ -80,7 +80,7 @@ class Menus:
         self.rule(help_page, 0.14, 0.126, 1.27)
         for i, (key, action) in enumerate((
             ("WASD", "Move"), ("Shift", "Sprint"), ("Ctrl", "Crouch / slide"),
-            ("Space", "Vault / splice"), ("F", "Flashlight"), ("E", "Interact"),
+            ("Space", "Vault / splice"), ("F", "Light / recharge"), ("E", "Interact"),
             ("Q", "Throw ornament"), ("G", "Drop gift"), ("Tab", "Objectives"),
             ("1 2 3", "Breaker switches"), ("Esc", "Cancel / pause"), ("R", "Retry"),
         )):
@@ -269,7 +269,7 @@ class Menus:
         self.focus = None
         home = self.game.state == "MENU"
         for k, page in self.pages.items():
-            visible = k == key or (home and k == "MENU")
+            visible = k == key or (home and key != "SELECT" and k == "MENU")
             page.show() if visible else page.hide()
         self.scrim.show() if home else self.scrim.hide()
         if home or key in ("PLAYING", "JUMPSCARE"):

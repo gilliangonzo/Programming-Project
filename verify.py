@@ -683,6 +683,67 @@ def check_scare(g, enemy):
     print(f"PASS: {enemy.kind} 1.75s scare, fade, camera and lighting cleanup")
 
 
+def check_characters(g):
+    from entities.characters import CHARACTER_CLASSES, PlayableCharacter, create_character
+
+    menu, selection = g.menus, g.selection
+    names = ["Paul", "Seth", "Sebastian", "Nick", "Dennis"]
+    assert [cls.name for cls in CHARACTER_CLASSES] == names
+    styles = ["round", "round", "none", "none", "rectangle"]
+    rules = [("modify_flashlight_drain", .8), ("modify_task_tolerance", 1.2),
+             ("modify_noise_radius", .75), ("modify_throw_speed", 1.25),
+             ("modify_carry_penalty", .05)]
+    before = g.render.find_all_matches("**/+Light").get_num_paths()
+    menu.buttons[0]["command"]()
+    for index, cls in enumerate(CHARACTER_CLASSES):
+        c = create_character(names[index])
+        assert isinstance(c, cls) and issubclass(cls, PlayableCharacter)
+        method, expected = rules[index]
+        assert method in cls.__dict__ and getattr(c, method)(1) == expected
+        assert type(selection.character) is cls
+        model = c.load_or_build_model(g.loader)
+        low, high = model.get_tight_bounds()
+        assert abs(low.z) < 1e-5 and abs(high.z - 1.55) < 1e-5
+        assert model.find_all_matches("**/+GeomNode")
+        if not c.glb_path.exists():
+            assert model.find("**/hair/**/+GeomNode")
+            assert not any(model.find("**/" + word + "*") for word in ("hat", "cap", "beanie", "goggles"))
+            frames = model.find("**/glasses-*")
+            assert (frames.get_name() if frames else "") == (
+                "" if styles[index] == "none" else "glasses-" + styles[index])
+        model.remove_node()
+        if not c.glb_path.exists():
+            selection.update(2.34)
+            assert not selection.parts["eyelids"].is_hidden()
+        selection.update(.35)
+        g.graphicsEngine.renderFrame()
+        assert selection.stage.get_num_children() == 6
+        g.messenger.send("arrow_right")
+    g.messenger.send("escape")
+    assert not selection.stage and not g.render.find("**/character-stage")
+    assert g.render.find_all_matches("**/+Light").get_num_paths() == before
+    for i in (1, 2, 3, 4, 0):
+        menu.buttons[0]["command"]()
+        selection.select(i)
+        selection.start()
+        assert load(g.settings_path)["selected_character"] == names[i]
+        p, r = g.player, g.round
+        assert p.character.name == names[i]
+        assert not g.render.find("**/character-stage")
+        assert (r.ornaments.held, r.sabotage.held) == (2 if i == 3 else 0, 1 if i == 1 else 0)
+        for material, color in (("Hand", p.character.skin_color), ("Sleeve", p.character.primary_color)):
+            actual = p.hand.node.find_material(material).get_base_color()
+            assert dist(tuple(actual)[:3], color) < 1e-5
+        assert abs(r.tasks.pressure_zone[1] - (.746 if i == 1 else .73)) < 1e-6
+        g.advance_intro(3)
+        g.messenger.send("r")
+        assert g.state == "INTRO" and names[i].upper() in g.hud.objectives.badge.node().get_text()
+        assert not g.render.find("**/character-stage")
+        g.main_menu()
+        assert g.render.find_all_matches("**/+Light").get_num_paths() == before
+    print("PASS: five character models, modifiers, preview, persistence, viewmodels and retry")
+
+
 def verify(g):
     r, p, f = g.round, g.player, g.floor
     yob = r.yob
@@ -777,7 +838,9 @@ def verify(g):
     g.change("fov", 78)
     g.apply_settings()
     assert g.menus.pages["SETTINGS"].is_hidden()
+    check_characters(g)
     g.menus.buttons[0]["command"]()
+    g.selection.start()
     assert g.winter.root.is_hidden() and not f.root.is_hidden()
     assert g.render.find("**/winter-title").is_empty()
     assert g.winter.snow.is_hidden() and all(flame.is_hidden() for flame in g.winter.flames)

@@ -92,7 +92,7 @@ def surface(name, color, roughness, *, metallic=0, emission=(0, 0, 0), texture=N
     return material, texture
 
 
-def turn(parent, center, profile, mat, n=12, name="turned"):
+def turn(parent, center, profile, mat, n=12, name="turned", *, spherical=False):
     """Revolve (height,radius) pairs. Split rings for sharp shoulders."""
     data = GeomVertexData(name, FORMAT, Geom.UH_static)
     pos, norm, uv, tan = [
@@ -107,13 +107,23 @@ def turn(parent, center, profile, mat, n=12, name="turned"):
             j = pos.get_write_row()
             for z, w in ((a, r), (b, s)):
                 pos.add_data3(x * w, y * w, z)
-                norm.add_data3(normal)
+                norm.add_data3(Vec3(x * w, y * w, z) if spherical else normal)
                 tan.add_data4(-y, x, 0, 1)
                 uv.add_data2(i / n, z)
             if i:
                 tris.add_vertices(j - 2, j, j + 1)
                 tris.add_vertices(j - 2, j + 1, j - 1)
     return finish(parent, name, center, mat, data, tris)
+
+
+def smooth_oval(parent, center, size, mat, n=16):
+    """Use radial normals for close-up portraits, even across latitude seams."""
+    rings = max(8, n // 2)
+    profile = [(sin(tau * (i / rings - .5) / 2), cos(tau * (i / rings - .5) / 2))
+               for i in range(rings + 1)]
+    obj = turn(parent, center, profile, mat, n, spherical=True)
+    obj.set_scale(*size)
+    return obj
 
 
 def oval(parent, center, size, mat, n=10):

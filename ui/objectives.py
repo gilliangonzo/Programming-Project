@@ -21,6 +21,7 @@ class Objectives:
         self.background = card(self.root, "paper", (0, 1, -1, 0), (0.027, 0.024, 0.039, 0.60))
         self.title = game.menus.text(self.root, "", 0.039, -0.061, 0.045, GOLD)
         self.hint = game.menus.text(self.root, "", 0, -0.058, 0.034, BONE, align=TextNode.A_right)
+        self.badge = game.menus.text(self.root, "", .347, -.058, .031, SAGE)
         self.list = self.root.attach_new_node("checklist")
         self.rows = {}
         self.tasks = game.round.tasks
@@ -45,6 +46,8 @@ class Objectives:
         self.reset()
 
     def reset(self):
+        character = self.game.player.character
+        self.badge.node().set_text(f"{character.name}  \u2022  {character.role}".upper())
         self.expanded = True
         self.previous = None
         self.update()
@@ -77,9 +80,9 @@ class Objectives:
         self.root.set_x(-aspect + 0.055)
         self.title.node().set_text(f"OBJECTIVES   {len(t.done)}/{len(self.stations)}")
         self.hint.node().set_text("[TAB]  Hide" if self.expanded else "[TAB]")
-        self.hint.set_x(0.8 if self.expanded else 0.49)
+        self.hint.set_x(0.87 if self.expanded else 0.78)
         if not self.expanded:
-            self.background.set_scale(0.53, 1, 0.094)
+            self.background.set_scale(0.82, 1, 0.094)
             self.list.hide()
             return
         self.list.show()
@@ -101,4 +104,4 @@ class Objectives:
         elif gift.carried:
             text = "Bonus: Gift carried \u2014 bring to Foyer"
         self.row("gift", text, z - 0.034, recovered)
-        self.background.set_scale(0.84, 1, 0.075 - z)
+        self.background.set_scale(0.91, 1, 0.075 - z)

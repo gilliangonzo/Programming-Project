@@ -2,6 +2,8 @@ from math import copysign, exp, hypot, pi, sin
 
 from panda3d.core import Vec3
 
+from entities.characters import PlayableCharacter
+
 
 def smooth(t):
     t = min(1, max(0, t))
@@ -19,6 +21,7 @@ class Player:
         spawn = spec["player_spawn"]
         dimensions = spec["player"]
         self.fov = 78
+        self.character = PlayableCharacter()
         self.hand = None
         self.flashlight_on = True
         self.collision = collision
@@ -45,6 +48,7 @@ class Player:
         self.view.set_pos_hpr(0, 0, self.eye, 0, 0, 0)
         self.hp = 2
         self.burst = self.safe_time = 0
+        self.charge = 1.0
         self.stamina = 1.0
         self.exhausted = False
         self.carrying_gift = False
@@ -100,7 +104,7 @@ class Player:
 
     def move(self, dt, strafe, forward, *, sprint, crouch, vault=False, turn=False, glance=False):
         x, y, feet = self.body.get_pos()
-        sprint_speed = self.SPRINT_SPEED * (0.88 if self.carrying_gift else 1)
+        sprint_speed = self.SPRINT_SPEED * (1 - self.character.modify_carry_penalty(.12) if self.carrying_gift else 1)
         self.scrape = self.landed = False
         self.slide_cd = max(0, self.slide_cd - dt)
         self.vault_cd = max(0, self.vault_cd - dt)
@@ -142,7 +146,7 @@ class Player:
                 end = self.landing(x, y, direction)
                 if end is not None:
                     self.start_y, self.end_y = y, end
-                    self.vault, self.vault_cd = 0.42, 1
+                    self.vault, self.vault_cd = self.character.vault_duration, 1
                     self.stamina -= 0.18
                     self.effort = 1
         self.was_low, self.was_space, self.was_turn = crouch, vault, turn
@@ -151,7 +155,7 @@ class Player:
         self.heave = 0
         if self.vault:
             self.vault = max(0, self.vault - dt)
-            t = 1 - self.vault / 0.42
+            t = 1 - self.vault / self.character.vault_duration
             self.heave = sin(pi * t)
             ny = self.start_y + (self.end_y - self.start_y) * smooth((t - 0.21) / 0.58)
             nx = x
@@ -228,7 +232,7 @@ class Player:
                 self.stamina = max(0, self.stamina - 0.30 * dt)
                 self.exhausted = self.stamina == 0
             else:
-                self.stamina = min(1, self.stamina + 0.22 * dt)
+                self.stamina = min(1, self.stamina + 0.22 * dt * self.character.stamina_regen_multiplier)
                 if self.stamina >= 0.25:
                     self.exhausted = False
         self.body.set_pos(nx, ny, feet)

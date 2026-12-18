@@ -15,7 +15,8 @@ class Hand:
         brass = surface(
             "Brass", (0.43, 0.22, 0.048), 0.29, metallic=0.63, emission=(0.028, 0.015, 0.005)
         )
-        wool = surface("Wool", (0.12, 0.034, 0.024), 0.97)
+        self.sleeve = surface("Sleeve", (1, 1, 1), .97)
+        self.skin = surface("Hand", (1, 1, 1), .72)
         if not floor.place_model("flashlight", 0, 0, 0, parent=self.node):
             body = self.node.attach_new_node("torch")
             body.set_p(-90)
@@ -44,12 +45,17 @@ class Hand:
                     20,
                 )
             box_mesh(self.node, "switch", (0, 0.008, 0.027), (0.023, 0.036, 0.009), brass)
-        oval(self.node, (0.018, -0.062, -0.06), (0.051, 0.068, 0.078), wool)
+        oval(self.node, (0.018, -0.062, -0.06), (0.051, 0.068, 0.078), self.sleeve)
+        oval(self.node, (0.009, -0.06, -0.026), (.046, .064, .052), self.skin)
         for i in range(4):
-            oval(self.node, (-0.019, -0.026 - i * 0.022, -0.009), (0.022, 0.014, 0.027), wool)
-        oval(self.node, (0.024, -0.044, 0.016), (0.021, 0.043, 0.019), wool)
+            oval(self.node, (-0.019, -0.026 - i * 0.022, -0.009), (0.022, 0.014, 0.027), self.skin)
+        oval(self.node, (0.024, -0.044, 0.016), (0.021, 0.043, 0.019), self.skin)
         self.node.flatten_strong()
         self.reset()
+
+    def tint(self, character):
+        self.skin[0].set_base_color((*character.skin_color, 1))
+        self.sleeve[0].set_base_color((*character.primary_color, 1))
 
     def reset(self):
         self.offset = Vec2(0)
