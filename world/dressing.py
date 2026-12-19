@@ -6,6 +6,7 @@ from panda3d.core import BitMask32
 from graphics.geometry import box_mesh as box
 from graphics.geometry import oval, rod, surface, turn
 from systems.navigation import clear_view
+from world import hardware
 
 gold = surface("Tarnished brass", (0.58, 0.29, 0.065), 0.32, metallic=0.72)
 cream = surface("Sugar", (0.74, 0.57, 0.35), 0.48)
@@ -188,6 +189,7 @@ class Dressing:
         oval(self.valve, (0, 0.02, 0.12), (0.023,) * 3, cream)
         self.valve.flatten_strong()
         self.valve.set_pos(cx, cy + 0.490, 0.86)
+        self.needle = hardware.gauge(p, self.live, (cx+.19, cy+.26, 1.245))
         box(p, "shelf", (cx - 1.25, cy - 0.300, 2.32), (2.84, 0.35, 0.085), self.wood)
         for i in range(7):
             x = (cx - 2.390) + 0.29 * i
@@ -208,10 +210,7 @@ class Dressing:
             box(p, "recess", (cx, cy - 0.150, 1.35), (0.65, 0.045, 0.88), coal)
             for i in range(6):
                 box(p, "vent", (cx, cy - 0.180, 1.01 + 0.033 * i), (0.46, 0.02, 0.011), gold)
-        for i in range(3):
-            x = (cx - 0.18) + 0.18 * i
-            lever = box(self.live, "switch", (x, cy - 0.225, 1.38), (0.086, 0.124, 0.16), cream)
-            self.fuses.append((lever, oval(self.live, (x, cy - 0.190, 1.61), (0.034,) * 3, stop)))
+        self.fuses = hardware.relays(p, self.live, (cx, cy-.196, 1.38))
 
     def parlor(self):
         p = self.static
@@ -326,7 +325,8 @@ class Dressing:
                     pos = pupil.get_pos()
                     pupil.set_pos(pos + (goal - pos) * ease)
 
-    def update(self, saved, count, t, switches=(False, False, False)):
+    def update(self, saved, count, t, switches=(False, False, False), pressure=0):
+        self.needle.set_r(-125 + 250*pressure)
         progress = (saved.get("T1", 0), tuple(switches), saved.get("T3", 0), count)
         steady = len(self.tree) * progress[2] / 3
         if progress != self.previous:

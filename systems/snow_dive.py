@@ -100,6 +100,7 @@ class SnowDive:
                 p.toast,p.toast_time = "BLOCKED  /  TURN TO JUMP OUT",1
                 return
             self.phase = "out"
+            g.round.yob.inspection = None
             p.pocket = None
             p.is_hidden = False
             self.mask.hide()
@@ -112,6 +113,7 @@ class SnowDive:
             self.center = center
             self.end = Vec3(*center,0)
             self.phase = "in"
+            self.seen_entering = False
             self.lit = p.flashlight_on
             if self.lit:
                 g.lighting.toggle_flashlight()
@@ -149,6 +151,10 @@ class SnowDive:
         travel = smooth(t)
         pos = self.start+(self.end-self.start)*travel
         p.body.set_pos(pos)
+        boss = g.round.yob
+        # Only the airborne part of this dive can give away the pocket.
+        if entering and t < 1 and not self.seen_entering and boss in g.round.active and not boss.stun:
+            self.seen_entering = boss.line_of_sight(pos.xy, p.standing_eye, False, False)
         p.eye = p.standing_eye if entering else p.crouched_eye+travel*(p.standing_eye-p.crouched_eye)
         p.view.set_z(p.eye)
         # Pitch around the hips so the legs trail the dive instead of pivoting at the boots.
@@ -187,8 +193,14 @@ class SnowDive:
         if entering:
             self.phase = "buried"
             p.pocket = self.center
+            if self.seen_entering and not boss.stun:
+                boss.inspection = self.center
+                boss.investigate_alert(self.center)
             p.eye = p.crouched_eye
             p.view.set_z(p.eye)
+            p.hand.node.set_pos_hpr(.155,.41,-.154,20,1,-9)
+            p.hand.lower = 1
+            p.hand.node.show()
             self.mask.show()
         else:
             self.phase = None

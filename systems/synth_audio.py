@@ -35,6 +35,14 @@ DURATIONS = {
     "gate_grind": 2.6,
     "night_wind": 2.3,
     "distant_sleigh": 1.4,
+    "yob_growl": .92,
+    "paper_call": 1.32,
+    "paper_release": 3.8,
+    "heavy_boot": .52,
+    "tape_transport": .86,
+    "tape_hiss": 5.0,
+    "tape_impact": 1.23,
+    "yob_laugh": 4.25,
 }
 
 
@@ -53,7 +61,45 @@ def synth(name):
     def bell(f):
         return tone(f) + 0.43 * tone(f * 2.013) + 0.19 * tone(f * 4.37)
 
-    if name == "ambience_drone":
+    if name == "yob_laugh":
+        # Voiced "ho" pulses with a descending pitch, a rough subharmonic
+        # and breath resonating through the same moving vowel formants.
+        s = np.zeros_like(t)
+        for start, length, pitch, gain in (
+            (.03,.56,116,.76),(.62,.45,103,1), (1.11,.65,89,.87),
+            (1.96,.32,121,.88),(2.31,.34,104,.82),(2.72,.9,85,.92)
+        ):
+            mask = (t >= start) & (t < start+length)
+            u = (t[mask]-start)/length
+            breath = noise[mask]
+            freq = pitch*(.8+.43*np.exp(-((u-.22)/.23)**2)-.27*u
+                          +.028*np.sin(24*u)+.016*breath)
+            phase = np.cumsum(freq)/RATE
+            excitation = np.exp(-((phase%1-.26)/.11)**2)
+            excitation *= .85+.23*np.cos(np.pi*phase)+.12*breath
+            excitation += (.044+.47*np.exp(-((u-.092)/.068)**2))*breath
+            vowel = np.zeros_like(u)
+            for f,width,level in ((470,77,1),(815,99,.68),(2240,174,.23),(3130,251,.08)):
+                angle = 2*np.pi*f*(.9+.26*np.sin(np.pi*u))/RATE
+                damping = np.exp(-np.pi*width/RATE)
+                prev = prev2 = 0.
+                for j,k in enumerate(2*damping*np.cos(angle)):
+                    prev2,prev = prev, excitation[j]+k*prev-damping**2*prev2
+                    vowel[j] += level*prev*np.sin(angle[j])*width/100
+            shape = (1-np.exp(-19*u))*np.sin(np.pi*u)**.68 * (1.34-.95*u)
+            s[mask] = gain*shape*(np.tanh(vowel*.34)+.42*np.sin(2*np.pi*phase))
+        for delay, gain in ((.074,.22),(.183,.21),(.31,.13),(.47,.092)):
+            n = int(delay*RATE)
+            s[n:] += gain*s[:-n]
+    elif name == "tape_transport":
+        s = (noise+.6*tone(170))*env(52)+.65*noise*env(63,.21)
+        s += .3*tone(130+105*t)*env(4,.18)+.22*tone(812)*env(28,.51)
+    elif name == "tape_hiss":
+        s = np.diff(noise,prepend=0)*.44 + .23*tone(60)+.08*tone(120)
+    elif name == "tape_impact":
+        s = (tone(66)+.47*noise)*env(13)+.58*noise*env(43,.172)
+        s += noise*(.26+.14*tone(23))*env(5,.19)+.3*tone(260)*env(12,.25)
+    elif name == "ambience_drone":
         freq = np.fft.rfftfreq(len(t), 1 / RATE)
         wind = np.fft.irfft(np.fft.rfft(noise) * np.exp(-(((freq - 350) / 145) ** 2)))
         s = (
@@ -133,6 +179,23 @@ def synth(name):
             (0.74 * bell(f) + 0.26 * bell(f * 1.012)) * env(5.8, i * 0.23)
             for i, f in enumerate((622, 440, 466))
         )
+    elif name == "heavy_boot":
+        floor = np.convolve(noise, np.ones(48)/48, mode="same")
+        s = (tone(77 - 44*t) + .45*tone(122 - 43*t) + 2*floor)*env(11)
+        s += .5*(tone(58) + floor)*env(14, .061)
+    elif name in ("paper_call", "paper_release"):
+        # Both melodies start with the same music-box pickup.
+        notes = (659, 784, 988) if name == "paper_call" else (659, 784, 988, 1175, 1047, 784, 880, 988, 1319)
+        s = sum((bell(f) + .28*tone(.501*f)) * env(4.1, delay)
+                for f, delay in zip(notes, (0, .14, .29, .72, 1.04, 1.37, 1.66, 1.96, 2.44)))
+        if name == "paper_release":
+            s += .28*sum(tone(f) for f in (165, 247, 330, 392)) * np.sin(np.pi*t/3.8)**2
+    elif name == "yob_growl":
+        throat = tone(112 - 37*t + 1.8*tone(8))
+        rasp = np.convolve(noise, np.ones(9) / 9, mode="same")
+        s = np.tanh(2.3*throat + tone(165 - 51*t) + rasp) * (1 + .25*tone(19))
+        s *= np.sin(np.pi*t / DURATIONS[name])**2
+        s += .24 * (bell(397) + bell(415)) * env(6)
     elif name == "yob_jingle":
         s = sum(
             (bell(f) + 0.07 * noise) * env(22, delay)

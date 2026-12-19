@@ -15,6 +15,7 @@ def card(parent, name, frame, color):
 
 class Hud:
     def __init__(self, base):
+        self.clock = base.clock
         shade = card(base.render2d, "vignette", (-1, 1, -1, 1), (1, 1, 1, 1))
         self.shade = shade
         shade.set_color(0, 0, 0, 1)
@@ -85,7 +86,9 @@ class Hud:
         self.fill.set_sx(max(.001, 1 - p.cooldown / p.character.ability_cooldown))
         self.flash.show() if p.flash else self.flash.hide()
         self.flash.set_alpha_scale((p.flash / .3) ** 2)
-        self.alpha = min(1, self.alpha + 0.1) if stamina < 1 else max(0, self.alpha - 0.06)
+        dt = min(.1,self.clock.get_dt())
+        self.alpha = min(1, self.alpha + 6*dt) if stamina < 1 else max(0, self.alpha - 3.6*dt)
+        self.charge.show() if p.charge<.998 else self.charge.hide()
         self.meter.set_color_scale(1, 1, 1, self.alpha)
         self.stamina.set_color_scale(
             1, 1 - 0.32 * self.player.effort, 1 - 0.48 * self.player.effort, 1

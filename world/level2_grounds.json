@@ -92,7 +92,7 @@
   "task_anchors": [
     {
       "id": "T1",
-      "name": "Pry chain",
+      "name": "Unlock chain",
       "area": "West Shed",
       "x": -14,
       "y": -12,
@@ -100,7 +100,7 @@
     },
     {
       "id": "T2",
-      "name": "Prime breaker",
+      "name": "Rewire relay",
       "area": "East Generator",
       "x": -14,
       "y": 16,

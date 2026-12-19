@@ -48,6 +48,7 @@ class Enemy:
         self.node.set_pos(*self.route[0], 0)
         self.node.look_at(*self.route[1], 0)
         self.index = 1
+        self.guard = None
         self.state = "PATROL"
         self.target = self.route[1]
         self.search = self.step = self.clock = 0
@@ -109,7 +110,7 @@ class Enemy:
         return False
 
     def investigate_alert(self, point):
-        if not self.stun:
+        if not self.stun and not self.guard:
             self.alert = 3.5
             self.lure = 0
             self.spotted = 0
@@ -140,6 +141,7 @@ class Enemy:
             zone = self.floor.hiding.zone_at((*point, 0))
             if zone is not None:
                 return (isinstance(zone, tuple) and self.kind == "the_yob"
+                        and self.inspection == zone
                         and self.line_of_sight(point, eye, False, True, flush=True))
         return self.line_of_sight(point, eye, flashlight_on, crouched)
 
@@ -168,10 +170,15 @@ class Enemy:
             return False
         self.node.look_at(*door.center, 0)
         boss = self.kind == "the_yob"
-        if boss and self.state == "PATROL":
-            self.index = (self.index - 2) % len(self.route)
-            self.destination = None
-            self.path.clear()
+        if not door.latched:
+            if boss and self.state != "CHASE" and not door.duration:
+                if not self.battering:
+                    audio.play("rattle",door.node,volume=.63)
+                self.battering += dt
+                if self.battering < .46:
+                    door.batter(self.battering)
+                    return True
+            door.push(self.node.get_pos(), audio, self.state == "CHASE", boss and self.state!="CHASE")
             return True
         if self.state == "SEARCH":
             self.state = "INVESTIGATE"
@@ -180,8 +187,9 @@ class Enemy:
             if boss:
                 player.shake = 0.16 * max(0, 1 - dist(player.body.get_pos().xy, door.center) / 6)
         self.battering += dt
+        door.batter(self.battering)
         if self.battering >= self.breach_time - 1e-8:
-            door.force(boss, audio)
+            door.breach(audio)
             self.breach_pause = self.breach_recovery
             if boss:
                 player.shake = max(
@@ -217,14 +225,6 @@ class Enemy:
         snow = isinstance(zone, tuple)
         tucked = snow and player.is_hidden
         eye = player.eye + player.body.get_z()
-        if tucked and self.state == "CHASE" and self.kind == "the_yob":
-            # Remember a witnessed dive, never a subsequent hidden position.
-            if distance <= 12 and self.line_of_sight(point, eye, False, True):
-                self.inspection = zone
-                self.state, self.target = "INVESTIGATE", zone
-                self.replan = self.alert = self.lure = 0
-            else:
-                self.state, self.search = "SEARCH", 3.5
         view = (zone, tucked, player.flashlight_on, player.crouched)
         if (distance <= 6 or self.state == "CHASE" or self.clock >= self.next_scan
                 or view != self.last_view):
@@ -248,7 +248,9 @@ class Enemy:
         lure = next(
             (
                 event[0] for event in reversed(noises)
-                if (getattr(event, "kind", None) == "ornament" or event[1] == 14 and getattr(event, "kind", None) != "task")
+                if not self.guard
+                and (getattr(event, "kind", None) == "ornament"
+                     or event[1] == 14 and getattr(event, "kind", None) != "task")
                 and dist(pos, event[0]) <= event[1]
             ),
             None,
@@ -256,8 +258,15 @@ class Enemy:
         self.lure = max(0, self.lure - dt)
         self.alert = max(0, self.alert - dt)
         responding = self.alert and self.state == "INVESTIGATE"
+        if self.guard and self.pending_glass is not None:
+            lure, self.pending_glass = self.pending_glass, None
+            self.alert = 0
+            responding = False
+            self.destination = None
+            self.path.clear()
         if lure and not responding:
-            self.lure = 2.4
+            self.lure = 10 if self.guard else 2.4
+            self.replan = 0
             self.state, self.target = "INVESTIGATE", lure
         heard = heard_kind = None
         for event in reversed(noises):
@@ -271,6 +280,11 @@ class Enemy:
         if responding or self.lure:
             tracking = noticed = False
             self.spotted = 0
+        elif self.guard:
+            tracking = False
+            noticed = distance < 1.25
+            self.state = "GUARD"
+            self.target = self.watch if self.clock % 5.6 < 2.8 else self.guard
         elif noticed:
             self.state, self.target = "CHASE", point
         elif heard and (heard_kind == "gift" or not protected or heard != point):
@@ -328,6 +342,13 @@ class Enemy:
             if covered and self.step <= 0:
                 self.footfall(player, audio)
                 self.step += self.stride
+        elif self.state == "GUARD":
+            self.node.set_h(-90)
+            if visible and distance > .01:
+                self.node.look_at(*point, 0)
+        elif self.guard and self.lure:
+            # Keep inspecting the glass until the entire escape window ends.
+            self.node.set_h(self.node.get_h()+dt*28)
         elif self.state == "INVESTIGATE":
             self.state, self.search = "SEARCH", 3.5
         elif self.state == "SEARCH":
@@ -346,8 +367,8 @@ class Enemy:
 
 
 class Yob(Enemy):
-    cone_limit = cos(radians(37))
-    peripheral = cos(radians(55))
+    cone_limit = cos(radians(43))
+    peripheral = cos(radians(64))
     retention = 6
     reaction = .2
 
@@ -389,7 +410,8 @@ class Yob(Enemy):
 
     eye_height = 1.75
     kind = "the_yob"
-    hearing, sight, walk, stride = 1, 8, 1.15, 0.85
+    hearing, sight, walk, stride = 1.18, 8, .86, .77
+    WINDUP, RUSH, RECOVERY = .48, 1.05, 2.2
     sound = "yob_step"
     CHASE_SPEED = 4.42
     breach_time = 2.18
@@ -402,42 +424,87 @@ class Yob(Enemy):
     def reset(self):
         super().reset()
         self.clear_suspicion()
+        self.pending_glass = None
         self.attack_remaining = self.momentum = 0
+        self.rush_timer = 0
         self.chase_pose = 0
         self.step = self.stride
         if self.visual:
             self.visual.reset()
 
     def movement_speed(self, dt):
-        self.momentum = min(.42, self.momentum + dt) if self.state == "CHASE" else 0
+        if self.guard and self.lure:
+            return 1.85
+        self.momentum = min(.32, self.momentum + dt) if self.state == "CHASE" else 0
         if self.state == "CHASE":
-            t = self.momentum / .42
-            return self.walk + (self.chase_speed() - self.walk) * t * (2 - t)
-        return super().movement_speed(dt)
+            t = self.momentum / .32
+            top = 6.25 if 0 < self.rush_timer <= self.RUSH else super().movement_speed(dt)
+            return self.walk + (top - self.walk) * t * (2 - t)
+        return self.walk
+
+    def guard_exit(self, exit_point):
+        self.reset()
+        self.guard = self.routes.nearest((exit_point[0]+1, exit_point[1]))
+        x,y = self.guard
+        self.watch = self.routes.nearest((x+.25,y+1))
+        self.sweep = self.routes.nearest((x+1,y+4))
+        self.state, self.target = "GUARD", self.guard
+        self.node.set_pos_hpr(*self.guard, 0, -90, 0, 0)
+
+    @property
+    def door_clear(self):
+        return bool(self.guard and self.lure and dist(self.node.get_pos().xy, self.guard) >= 2)
 
     def footfall(self, player, audio):
         super().footfall(player, audio)
         distance = dist(self.node.get_pos().xy, player.body.get_pos().xy)
+        for door in self.floor.doors:
+            if dist(self.node.get_pos().xy,door.center)<2.8:
+                door.sway = max(door.sway,.69)
         if distance <= 7:
             audio.play("yob_jingle", self.node)
-        if self.state == "CHASE" and distance < 6.5:
-            player.shake = max(player.shake, .095 * (1 - distance / 6.5))
+        if distance < 22:
+            force = (1 - distance / 22)**1.12
+            player.stomp = force * (.78 if self.state == "CHASE" else 1)
+            player.stomp_age = 0
+            player.shake = max(player.shake, .055 * force)
+            audio.play("heavy_boot", volume=.94*force, pitch=1.12 if self.state == "CHASE" else 1)
 
     def update(self, dt, player, zone, noises, audio):
         before = self.node.get_pos().xy
+        # A hit stuns first. Preserve the sound across recovery and hitstop.
+        if self.guard:
+            for event in reversed(noises):
+                if getattr(event,"kind",None) not in ("ornament","impact"):
+                    continue
+                point, radius = event
+                if dist(before,point) <= radius or dist(self.guard,point) <= radius:
+                    target = self.routes.nearest(point)
+                    # For glass at his feet, sweep the foyer instead of standing still.
+                    self.pending_glass = self.sweep if dist(target,self.guard)<3 else target
+                    break
         stunned = self.stun > 0
+        self.rush_timer = max(-self.RECOVERY, self.rush_timer - dt)
         hit = super().update(dt, player, zone, noises, audio)
         if stunned:
+            target = self.target
             self.clear_suspicion()
-        if self.state != "INVESTIGATE" or self.inspection != self.target:
+            if not self.shocked:
+                self.target = target
+        if self.inspection != player.pocket:
             self.inspection = None
         if self.visual and 0 < self.suspicion < 1:
             self.visual.glint = self.suspicion
         speed = dist(before, self.node.get_pos().xy) / dt if dt else 0
-        if self.state != "CHASE" or stunned or self.breach_pause:
+        distance = dist(self.node.get_pos().xy, player.body.get_pos().xy)
+        if self.state != "CHASE" or stunned or self.breach_pause or self.obstruction:
             self.momentum = 0
+            self.rush_timer = 0
+        elif self.rush_timer <= -self.RECOVERY and 2.2 < distance < 12 and self.visible:
+            self.rush_timer = self.WINDUP + self.RUSH
+            audio.play("yob_growl", self.node)
         state = ("chase" if self.state == "CHASE" else "walk") if speed > 0.05 else "idle"
-        reach = max(0, 1 - dist(self.node.get_pos().xy, player.body.get_pos().xy) / 3.5)
+        reach = max(0, 1 - distance / 3.5)
         if not self.visual:
             if not stunned:
                 lean = (13 + 4 * reach) * min(1, speed / self.CHASE_SPEED) if state == "chase" else 0
@@ -461,7 +528,8 @@ class Yob(Enemy):
             self.animate_attack(dt)
         else:
             ref = self.visual.reference_speed(state, self.stride)
-            self.visual.update(dt, state, self.phase, self.clock, speed, ref, reach=reach)
+            self.visual.update(dt, state, self.phase, self.clock, speed, ref, reach=reach,
+                               rushing=self.rush_timer > 0)
         return hit
 
     def animate_attack(self, dt):

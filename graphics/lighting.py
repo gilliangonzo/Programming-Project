@@ -91,19 +91,84 @@ def flashlight_dust(scene, floor):
     return dust
 
 
-def use_squared_fog(scene):
-    # simplepbr 0.13 reads the Panda fog density but hardcodes an exponential curve.
+# Linear RGB at approximately 4100 K. Cosine of the outer core angle.
+WARMTH = (1., .665, .395)
+HOTSPOT = .953
+HAZE_ALPHA = .029
+
+
+def flashlight_shader(scene, hand):
+    # simplepbr 0.13 only smooths the cutoff. Shape the existing shadowed light
+    # before the BRDF, without projected textures or an extra shadow sampler.
     attrib = scene.get_attrib(ShaderAttrib)
     original = attrib.get_shader()
     fragment = original.get_text(Shader.ST_fragment)
-    linear_exponent = "exp(fog_distance * p3d_Fog.density)"
-    if linear_exponent in fragment:
-        squared_exponent = "exp(pow(fog_distance * p3d_Fog.density, 2.0))"
-        shader = Shader.make(
-            Shader.SL_GLSL, original.get_text(Shader.ST_vertex),
-            fragment.replace(linear_exponent, squared_exponent, 1),
-        )
-        scene.set_attrib(attrib.set_shader(shader, attrib.get_shader_priority()))
+    fragment = fragment.replace("exp(fog_distance * p3d_Fog.density)",
+                                "exp(pow(fog_distance * p3d_Fog.density, 2.0))", 1)
+    start = fragment.index("float shadowSpot =")
+    end = fragment.index(";", start) + 1
+    fragment = fragment[:start] + f"""
+        float shadowSpot = 1.0;
+        if (spotcutoff > SPOTSMOOTH) {{
+            float spill = smoothstep(spotcutoff, .991, spotcos);
+            float core = smoothstep({HOTSPOT}, 1.0, spotcos);
+            shadowSpot = .29 * spill + .71 * core * core;
+            if (shadowSpot < .0001) continue;
+        }}
+    """ + fragment[end:]
+    # The perspective lamp loses depth precision with distance. Scale its
+    # bias by projected depth while leaving the directional moon untouched.
+    fragment = fragment.replace(
+        "light_space_coords.z -= global_shadow_bias;",
+        "light_space_coords.z -= global_shadow_bias * "
+        "(shadowpos.w == 1. ? 1. : min(1., .16 / max(.01, shadowpos.w)));",
+    )
+    vertex = original.get_text(Shader.ST_vertex)
+    scene.set_attrib(attrib.set_shader(Shader.make(Shader.SL_GLSL, vertex, fragment),
+                                       attrib.get_shader_priority()))
+    # A soft reflected strip of sky on camera-local curved metal, even in dark
+    # interiors without an environment probe. Keep the scene's direct PBR lights.
+    reflection = """
+        vec3 reflected = reflect(-v, n);
+        float strip = pow(max(0., dot(reflected, normalize(vec3(-.22,.72,-.65)))), 8.);
+        float edge = pow(1.-n_dot_v, 3.);
+        float fill = max(0., dot(n, normalize(vec3(-.5,.85,.23))));
+        color.rgb += base_color.rgb * (.16 + .39 * fill) * (1.-.46*metallic);
+        color.rgb += base_color.rgb * vec3(.34,.20,.09) * torchBounce * fill;
+        color.rgb += metallic * vec3(.68,.81,1.) * (.23*strip + .084*edge);
+    """
+    local = fragment.replace("void main()", "uniform float torchBounce;\nvoid main()")
+    local = local.replace("color.rgb += emission;", reflection+"\n    color.rgb += emission;")
+    hand.set_shader_input("torchBounce", 0.)
+    hand.set_shader(Shader.make(Shader.SL_GLSL, vertex, local), 1)
+
+
+def wall_range(player):
+    """Short eye ray against nearby world solids, using the movement broad phase."""
+    view = player.view
+    origin = view.get_pos(player.body.get_parent())
+    direction = view.get_quat(player.body.get_parent()).get_forward()
+    reach = 1.8
+    cells = player.collision.cells
+    # Each cell is padded by one metre. The midpoint cell covers this entire ray.
+    mid = origin + direction*.9
+    for box in cells.get((int(mid.x//4), int(mid.y//4)), ()):
+        near, far = 0., reach
+        for pos, slope, center, size in zip(origin, direction, box.center, box.size):
+            d = center-pos
+            if abs(slope) < .00001:
+                if abs(d) > size*.5:
+                    break
+                continue
+            t = d/slope
+            radius = abs(size*.5/slope)
+            near, far = max(near, t-radius), min(far, t+radius)
+            if near > far:
+                break
+        else:
+            reach = near
+    return reach
+
 
 # Soften the silhouette at grazing angles and fade before the end cap.
 MIST = Shader.make(
@@ -129,11 +194,16 @@ void main(){
 #version 120
 uniform vec4 p3d_ColorScale;
 uniform float distanceLimit;
+uniform float mistTime;
 varying vec3 viewPos, normal;
 varying float along;
 void main(){
     float rim=abs(dot(normalize(viewPos),normalize(normal)));
     float opacity=smoothstep(0.0,0.68,rim)*(1.0-smoothstep(0.04,1.0,along/distanceLimit));
+    if (mistTime > 0.) {
+        float eddy = sin(viewPos.x*6.+viewPos.y*4.+mistTime);
+        opacity *= smoothstep(.0,.42,along) * (.94+.16*sin(4.*along+eddy-mistTime));
+    }
     gl_FragColor=vec4(p3d_ColorScale.rgb,p3d_ColorScale.a*opacity);
 }
 """,
@@ -147,6 +217,7 @@ def beam(parent, pos, length, radius, alpha):
     obj.set_light_off()
     obj.set_shader(MIST, 2)
     obj.set_shader_input("distanceLimit", float(length))
+    obj.set_shader_input("mistTime", 0.)
     obj.set_depth_write(False)
     obj.set_two_sided(True)
     obj.set_transparency(TransparencyAttrib.M_alpha)
@@ -176,7 +247,8 @@ class Lighting:
             use_normal_maps=True,
             msaa_samples=base.preset[1],
         )
-        use_squared_fog(self.scene)
+        flashlight_shader(self.scene, player.hand.node)
+        self.close = 0
         base.set_background_color(0.010, 0.015, 0.024)
         self.fog = Fog("Cold haze")
         self.fog.set_color(0.010, 0.015, 0.024)
@@ -188,18 +260,21 @@ class Lighting:
 
         spot = Spotlight("Flashlight")
         lens = PerspectiveLens()
-        lens.set_fov(52)
-        lens.set_near_far(0.25, 22.0)
+        lens.set_fov(74)
+        lens.set_near_far(.065, 26.)
         spot.set_lens(lens)
-        spot.set_color((12, 9.6, 6.7, 1))
-        spot.set_attenuation((1, 0.18, 0.154))
-        spot.set_exponent(6)
+        spot.set_color((*(c*13 for c in WARMTH), 1))
+        spot.set_attenuation((1.52, .17, .085))
+        spot.set_exponent(30)
         spot.set_shadow_caster(True, 1024, 1024)
         spot.set_camera_mask(BitMask32.bit(2))
         self.flashlight = player.view.attach_new_node(spot)
-        self.flashlight.set_pos(0.13, 0.11, -0.09)
+        # The physical lamp sits behind the render-only lens. Do not illuminate
+        # the hand through its own reflector or project wall shadows across it.
+        player.hand.node.set_light_off(self.flashlight, 5)
+        self.flashlight.set_pos(.119, .25, -.069)
         self.dust = flashlight_dust(self.scene, base.floor)
-        self.cone = beam(self.flashlight, (0, 0.18, 0), 5, 1.83, 0.009)
+        self.cone = beam(self.flashlight, (0, .23, 0), 6, 1.62, HAZE_ALPHA)
         self.cone.set_p(-90)
         self.decor = base.floor.decor
         lamps = base.floor.spec["lights"]
@@ -288,7 +363,24 @@ class Lighting:
             self.dust.hide()
             self.scene.clear_light(self.flashlight)
 
+        self.player.hand.press = .16
+        self.drive(1, max(0, 1-self.player.charge/.25), self.player.flash)
+
+    def drive(self, gain, low, flash):
+        burst = min(1., flash/.14)
+        gain *= (1 + 3.3*burst) * (1 - .62*self.close)
+        rgb = (1., WARMTH[1]-.14*low, WARMTH[2]-.17*low)
+        rgb = tuple(a+(b-a)*burst for a,b in zip(rgb, (.84,.94,1.)))
+        if not self.flashlight_on:
+            gain = 0
+        self.flashlight.node().set_color((*(c*13*gain for c in rgb), 1))
+        density = (2.2 if self.base.yard.storm else 1.55) if self.outside else 1
+        self.cone.set_color_scale(*rgb, HAZE_ALPHA*gain*density)
+        self.player.hand.glow(rgb, gain)
+        self.player.hand.node.set_shader_input('torchBounce', gain*(.42+self.close))
+
     def reset_atmosphere(self):
+        self.close = 0
         self.elapsed = self.next_lights = 0
         self.fog.set_mode(Fog.M_exponential_squared)
         self.fog.set_exp_density(0.028)
@@ -326,7 +418,13 @@ class Lighting:
             self.nearest = nearest
         self.elapsed += dt
         t = self.elapsed
-        self.flashlight.set_hpr(sin(t * 7) * 1.6 * motion, -2 + sin(t * 13) * 0.9 * motion, 0)
+        hand = self.player.hand
+        target = max(0, 1-wall_range(self.player)/1.8) if self.flashlight_on else 0
+        self.close += min(1, dt*15)*(target-self.close)
+        self.flashlight.set_pos(.119-.079*self.close, .25-.208*self.close, -.069+.04*self.close)
+        self.flashlight.set_hpr(1.45 + hand.offset.x*.38 + sin(t*7)*motion - 7*sin(8.267*hand.brace),
+                                -1.8 + hand.offset.y*.38 + sin(t*13)*.63*motion, 0)
+        self.cone.set_shader_input("mistTime", t if self.outside else 0.)
         if self.outside:
             return
         if self.flashlight_on:
@@ -335,6 +433,8 @@ class Lighting:
             self.dust.set_shader_input("beamForward", self.flashlight.get_quat(self.scene).get_forward())
         for light, rgb, phase in self.warm_lights:
             flicker = 0.85 + 0.11 * sin(t * 8 + phase) + 0.08 * sin(t * 19 + 2 * phase)
+            if hand.stress>.22:
+                flicker *= 1 - .57*hand.stress*max(0,sin(t*7+phase))**8
             if light.get_name() == "pendant":
                 if sin(t * 4) + sin(t * 13) > 1.79:
                     flicker *= 0.12

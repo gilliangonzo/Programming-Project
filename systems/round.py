@@ -5,6 +5,7 @@ from panda3d.core import Vec4
 
 from entities.gingerbread import Gingerbread
 from entities.yob import Yob
+from entities.dark_santa import DarkSanta
 from graphics.atmosphere import Breath
 from systems.audio import Audio
 from systems.escape import Escape
@@ -20,7 +21,8 @@ from ui.round import RoundUI
 class Round:
     def __init__(self, game, assets, shared=None):
         self.game = game
-        self.outdoors = bool(shared)
+        self.outdoors = getattr(game.floor, "outdoors", False)
+        self.basement = getattr(game.floor, "basement", False)
         self.audio = shared.audio if shared else Audio(game, assets / "audio")
         self.noise = Noise()
         self.ornaments = Ornaments(game.floor, self.noise, self.audio)
@@ -34,7 +36,9 @@ class Round:
         spawn = game.floor.spec["yob_spawn"]
         origin = (spawn["x"], spawn["y"])
         self.points = [origin, *(point for point in points if point != origin)]
-        self.yob = Yob(game.floor, models, self.points)
+        if "yob_first_patrol" in game.floor.spec:
+            self.points.insert(1, tuple(game.floor.spec["yob_first_patrol"]))
+        self.yob = (DarkSanta if self.basement else Yob)(game.floor, models, self.points)
         if self.outdoors:
             from graphics.geometry import oval
             from world.winter import LAMP
@@ -43,16 +47,18 @@ class Round:
                 oval(self.glint,(side*.068,.26,1.55),(.025,.021,.012),LAMP,8)
             self.glint.hide()
         spec = game.floor.spec
-        routes = [
-            [(spawn["x"], spawn["y"]), *(points[i] for i in indices)]
-            for spawn, indices in zip(
-                spec["gingerbread_spawns"], spec["gingerbread_patrols"], strict=True
-            )
-        ]
-        first = Gingerbread(game.floor, models, routes[0])
-        second = Gingerbread(game.floor, models, routes[1], first.routes)
-        self.enemies = [self.yob, first, second]
-        first.on_alarm = second.on_alarm = self.on_alarm
+        self.enemies = [self.yob]
+        if not self.basement:
+            routes = [
+                [(spawn["x"], spawn["y"]), *(points[i] for i in indices)]
+                for spawn, indices in zip(
+                    spec["gingerbread_spawns"], spec["gingerbread_patrols"], strict=True
+                )
+            ]
+            first = Gingerbread(game.floor, models, routes[0])
+            second = Gingerbread(game.floor, models, routes[1], first.routes)
+            self.enemies.extend((first, second))
+            first.on_alarm = second.on_alarm = self.on_alarm
         for i, e in enumerate(self.enemies):
             e.slot = i
         self.ui = shared.ui if shared else RoundUI(game)
@@ -65,6 +71,7 @@ class Round:
         self.decoy = game.floor.root.attach_new_node("hallway-sound")
         self.decoy_points = tuple(dict.fromkeys(points))
         self.finished = True
+        self.gift_recovered = False
 
     def spawn_point(self, enemy, points, pos):
         if dist(points[0], pos) >= 8 and not self.game.floor.collision.blocked(
@@ -78,39 +85,42 @@ class Round:
         )
         return max(clear, key=lambda p: dist(p, pos))
 
-    def activate_yob(self, spawn):
-        pos = self.game.player.body.get_pos().xy
-        self.yob.node.set_pos(*spawn, 0)
-        self.yob.node.look_at(*pos, 0)
-        self.yob.node.show()
-        self.active.append(self.yob)
-        self.audio.play("yob_step", self.yob.node)
-        self.yob.step = self.yob.stride
-
     def on_alarm(self, origin, last_seen):
         self.noise.emit_noise(origin, 22, kind="alarm")
-        if self.yob not in self.active:
-            nearby = [p for p in self.points if 8 <= dist(p, last_seen) and dist(p, origin.xy) <= 22]
-            if nearby:
-                spawn = self.spawn_point(self.yob, nearby, last_seen)
-                self.activate_yob(spawn)
-        if self.yob in self.active and dist(self.yob.node.get_pos().xy, origin.xy) <= 22:
+        if dist(self.yob.node.get_pos().xy, origin.xy) <= 22:
             self.yob.investigate_alert(last_seen)
 
     def advance(self, count):
         game = self.game
         self.stage = count
+        if self.basement:
+            self.yob.enrage(count, tuple(game.player.body.get_pos().xy))
+            self.audio.play("yob_growl", self.yob.node)
+            lines = ("Power the east relay." if "T1" in self.tasks.done else "Prime the west boiler.",
+                     "North lock online. Repeat the lights in order.",
+                     "The cage is open! Get back to the south lift!")
+            game.ledger.guide.tell(lines[count-1], 4)
+            return
+        # Let each success tell the next part of the disappearance, in either puzzle order.
+        if self.outdoors:
+            next_step = "Find the west shed crank." if "T2" in self.tasks.done else "Power the east generator."
+            lines = (f"A scarf is caught in the fence.   {next_step}",
+                     "Four voices on the intercom.   Turn the north winch.",
+                     'Intercom: "We made it. Come to the north gate."')
+        else:
+            lines = ("The floorboards groan. YOB heard that.",
+                     "The hall clock ticks for the first time since 1984.",
+                     'He guards the front door. Remember the glass. Throw it with Q!')
+        game.ledger.guide.tell(lines[count-1], 4)
+        game.ledger.guide.burst.start(game.player.view.get_pos(game.render)
+                                     + game.player.view.get_quat(game.render).get_forward()*.85)
         if self.outdoors:
             if count == 3:
                 self.yob.investigate_alert(tuple(game.player.body.get_pos().xy))
             return
         game.lighting.stage = count
-        if count == 1 and self.yob not in self.active:
-            pos = game.player.body.get_pos().xy
-            spawn = self.spawn_point(self.yob, self.points, pos)
-            self.activate_yob(spawn)
-            game.hud.notice.node().set_text("Something heavy stepped onto the floorboards...")
-            self.warning = 3.7
+        if count == 1 and self.yob.state != "CHASE":
+            self.yob.investigate_alert(tuple(game.player.body.get_pos().xy))
         if count == 2:
             second = self.enemies[2]
             pos = game.player.body.get_pos().xy
@@ -118,8 +128,11 @@ class Round:
             second.node.show()
             self.active.append(second)
         if count == 3:
-            self.yob.walk = 2.24
-            self.yob.hearing = 1.9
+            self.yob.guard_exit(self.tasks.exit)
+            # Guarantee a first attempt even if the player spent every ornament.
+            self.ornaments.held = max(1,self.ornaments.held)
+            self.audio.play("door_slam", game.floor.exit_panel)
+            self.audio.play("yob_jingle")
             self.warning = 0
             game.hud.notice.node().set_text("")
 
@@ -144,21 +157,23 @@ class Round:
             return
         item = self.ornaments.nearby(player)
         point = player.body.get_pos().xy
-        # A nearby pickup wins unless the threshold is closer during a sprint
-        # or the player is aiming to rig a nearer doorway.
-        threshold = door if player.sprinting else rig
+        # A closer slam or snare takes priority over collecting glass.
+        threshold = door if door and not door.closed else rig
         if item and threshold and dist(point, threshold.center) < dist(point, item.get_pos().xy):
             item = None
         target = item or door
         if not target:
             self.tap = None
             return
-        action = "TAKE ORNAMENT" if item else door.action(player)
-        self.tasks.prompt = "[E] " + action
+        action = "TAKE ORNAMENT" if item else door.action()
+        self.tasks.prompt = "Walk into door to push" if action == "PUSH" else "[E] " + action
         if rig:
             self.tasks.prompt += "   /   HOLD E TO RIG"
         pressed = held and not self.held
-        if pressed and rig and action != "SLAM":
+        if action == "PUSH":
+            self.tap = None
+            return
+        if pressed and rig and not player.sprinting:
             self.tap = target
             return
         released = not held and self.tap is target
@@ -167,13 +182,14 @@ class Round:
         if pressed or released:
             if item:
                 self.ornaments.take(item)
+                self.game.ledger.guide.tell("[Q] Hit Santa to stun him, or smash glass elsewhere to distract him.", 3.3)
                 return
             door.start(action)
-            slam = action == "SLAM"
-            if slam:
-                self.impact(.92)
-            self.audio.play("door_slam" if slam else "door_creak", door.node)
-            self.noise.emit_noise(door.center, 11 if slam else 3)
+            self.slams += 1
+            player.hand.brace = .38
+            self.impact(.92)
+            self.audio.play("door_slam", door.node)
+            self.noise.emit_noise(door.center, 11)
 
     def impact(self, force):
         self.hitstop = .04
@@ -206,6 +222,7 @@ class Round:
         game = self.game
         player = game.player
         self.elapsed += dt
+        game.ledger.guide.update(dt)
         if self.outdoors:
             game.yard.weather(dt, self)
         for timer in ("cooldown", "ghost", "wind", "flash", "toast_time"):
@@ -229,10 +246,25 @@ class Round:
                 surface = "stone_step" if self.outdoors else "footstep_wood"
                 self.audio.play("snow_step" if player.snow else surface, volume=.6 if player.snow else 1)
                 self.step_delay = 0.154
-        self.ornaments.update(dt, self.active)
+        if self.ornaments.update(dt, self.active):
+            self.stuns += 1
+            self.impact(.66)
+            message = "Santa stunned! He will move when he gets up." if self.yob.guard else "Santa stunned! Move!"
+            game.ledger.guide.tell(message, 1.8)
         # Let the closer door win when the player is outside an active station.
         point = player.body.get_pos().xy
         door = self.nearby_door(player)
+        if door and door.closed:
+            gap = door.center[door.axis]-point[door.axis]
+            if abs(gap)<.84 and player.push[door.axis]*gap>.025:
+                player.hand.brace = max(.335,player.hand.brace)
+        if door and door.pushing(player):
+            door.push(point, self.audio, player.sprinting)
+            player.hand.brace = .31
+            player.shake = max(player.shake, .064 if player.sprinting else .024)
+            self.noise.emit_noise(door.center, 7 if player.sprinting else 3)
+            door = None
+        player.push = (0, 0)
         reach = dist(point, door.center) if door and not self.tasks.active else 1.25
         was_working = self.tasks.active is not None
         working = was_working or any(
@@ -249,42 +281,70 @@ class Round:
         won = self.tasks.update(
             dt, player, held and not prompt and not self.sabotage.target, reach, keys=task_keys
         )
+        if self.tasks.unlocked and game.level == 1:
+            won = won and self.yob.door_clear
+            if self.yob.door_clear:
+                self.tasks.prompt = f"RUN   /   Front door clear for {self.yob.lure:.1f}s"
+            elif self.yob.lure:
+                self.tasks.prompt = "He's moving. Get ready to run."
+            elif self.yob.pending_glass is not None:
+                self.tasks.prompt = "Santa is stunned. Wait for him to move."
+            elif not self.ornaments.held and not self.ornaments.flights:
+                self.ornaments.items[0].show()
+                self.tasks.prompt = "Get an ornament in the foyer   /   [B] Guide"
+            elif self.ornaments.flights:
+                self.tasks.prompt = "Wait for the glass to break"
+            elif self.ornaments.held and dist(point,self.tasks.exit)>9:
+                self.tasks.prompt = "Return to the foyer   /   [B] Guide"
+            elif self.ornaments.held:
+                self.tasks.prompt = "[Q] Smash an ornament across the foyer to lure Santa"
         if prompt:
             self.tasks.prompt = prompt
         if was_working or self.tasks.active:
             self.tap = None
         elif (
             not self.tasks.prompt.startswith("[E]") and not self.sabotage.target
-            and not self.gift_recovered and self.gift.nearby(player)
+            and not self.basement and not self.gift_recovered and self.gift.nearby(player)
         ):
             self.tasks.prompt = "[E] TAKE CURSED GIFT"
             if held and not self.held:
                 self.gift.take(player)
         else:
             self.interact_nearby(player, held, door)
-        if not self.gift_recovered:
+        if not self.basement and not self.gift_recovered:
             self.gift.update(dt, player)
         for door in game.floor.doors:
             door.update(dt, player, self.active)
         self.held = held
         while self.stage < len(self.tasks.done):
             self.advance(self.stage + 1)
-        if not self.outdoors:
-            game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches)
+        if self.basement:
+            game.floor.update(self.elapsed, self.tasks)
+        elif not self.outdoors:
+            game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches,
+                                    self.tasks.needle if self.tasks.active == "T1" else 0)
         self.ui.update(self.tasks, self.sabotage.progress, self.gift.carried)
         game.hud.objectives.update()
         if won:
             self.finish(None)
             return
         zone = game.hiding.zone_at(player.body.get_pos())
+        enemy_dt = dt
+        if self.tasks.active == "T2":
+            board = self.tasks.circuit
+            focus = min(dt, board.focus)
+            board.focus -= focus
+            enemy_dt -= .8 * focus
         for enemy in self.active:
             if self.sabotage.trigger(enemy):
                 continue
-            hit = enemy.update(dt, player, zone, self.noise.events, self.audio)
+            hit = enemy.update(enemy_dt, player, zone, self.noise.events, self.audio)
             if self.sabotage.trigger(enemy):
                 continue
             if hit:
                 if enemy is self.yob:
+                    if game.ledger.guide.rescue(enemy):
+                        continue
                     self.hits += 1
                     self.finish(enemy)
                     return
@@ -305,26 +365,32 @@ class Round:
         if player.safe_time >= 25:
             player.hp = 2
         stress = player.hp < 2 or (player.is_hidden and near < 6)
-        if stress != self.heartbeat:
-            self.heartbeat = stress
-            if stress:
-                self.audio.play("heartbeat", loop=True)
-            else:
-                self.audio.stop("heartbeat")
+        alert = 0
+        if self.yob in self.active and not self.yob.stun:
+            gap = dist(pos,self.yob.node.get_pos())
+            alert = max(0,min(1,(7-gap)/5.5))
+            if self.yob.state == "CHASE":
+                alert = max(.64,alert)
+        if stress:
+            alert = max(.4,alert)
+        # Use one envelope for the audio and red vignette, including the release.
+        pressure = self.audio.danger(alert,dt)
         self.breath.update(dt, player, game.floor.root, game.camera)
         if self.elapsed >= self.next_decoy:
             distant = [p for p in self.decoy_points if 6 < dist(p, pos.xy) < 14]
-            if distant and not danger:
+            doors = [d for d in game.floor.doors if d.closed and 2.8<dist(d.center,pos.xy)<9]
+            if doors and not danger and uniform(0,1)<.55:
+                door = choice(doors)
+                self.audio.play(choice(("knock","rattle")),door.node,volume=.65)
+                door.sway = .97
+            elif distant and not danger:
                 self.decoy.set_pos(*choice(distant), 1.7)
                 self.audio.play(choice(("house_creak", "distant_sleigh")), self.decoy, volume=.42)
             self.next_decoy = self.elapsed + uniform(13, 26)
-        self.audio.update()
         hud = game.hud
-        chase = self.yob.state == "CHASE" and self.yob in self.active
-        edge = 0.34 + 0.19 * sin(6.75 * self.elapsed) + max(0, player.burst - 1) if stress else 0
-        if chase:
-            beat = max(0, sin(14.3 * self.elapsed))
-            edge = max(edge, 0.12 + 0.3 * beat**4)
+        phase = self.audio.pulse
+        beat = max(0,1-abs(phase-.72)*9,.85-min(phase,1-phase)*8)
+        edge = pressure*(.24+.25*beat) + max(0,player.burst-1)
         cool = .17 if player.ghost else 0
         hud.shade.set_color(edge, cool, cool * .84, 1)
         hud.dot.set_scale(1.8 if self.tasks.prompt.startswith("[E]") else 1)
@@ -340,27 +406,32 @@ class Round:
         t = self.elapsed
         strength = max(0, 1 - dist(pos, self.yob.node.get_pos()) / 7) if self.yob in self.active else 0
         dip = strength * (0.14 + 0.11 * sin(33 * t) + 0.69 * max(0, sin(21 * t) + sin(47 * t) - 1))
-        low_charge = max(0, 1 - player.charge / .2)
+        low_charge = max(0, 1 - player.charge / .25)
         sputter = max(0, sin(29 * t + 1.8 * sin(3.6 * t)) + sin(47 * t) - 1.28)
         battery_gain = 1 - low_charge * (.19 + .20 * sputter)
         light_gain = max(.31, (1 - dip) * battery_gain)
-        if player.flash:
-            light_gain = 2.6 + 1.2 * sin(40 * t)
-        self.light.set_color(self.color * light_gain)
-        game.lighting.cone.set_color_scale(1, 0.68, 0.34, 0.004 * light_gain)
-        if not self.outdoors and self.elapsed >= self.next_portrait:
+        player.hand.stress = strength
+        if game.settings["reduce_flash"]:
+            light_gain = 1-.16*strength
+        game.lighting.drive(light_gain, low_charge, player.flash)
+        if game.level == 1 and self.elapsed >= self.next_portrait:
             game.floor.decor.track_portraits(game.lighting.flashlight, game.lighting.flashlight_on, 1/14)
             self.next_portrait = self.elapsed + 1/14
 
     def finish(self, enemy):
         self.finished = True
+        self.audio.danger(0,10)
+        self.game.ledger.guide.reset()
         self.breath.reset()
         if enemy is not None:
             self.killer = enemy.kind
             self.scare.start(enemy)
         else:
-            self.gift_recovered |= self.gift.recovered(self.game.player) or self.gift.carried
-            if self.outdoors:
+            if not self.basement:
+                self.gift_recovered |= self.gift.recovered(self.game.player) or self.gift.carried
+            if self.basement:
+                self.game.ending.start(escape=True)
+            elif self.outdoors:
                 self.game.ending.start()
             else:
                 self.escape.start()
@@ -368,22 +439,35 @@ class Round:
     def result(self, won):
         game = self.game
         self.audio.stop()
-        game.menus.summary(self, won)
+        if not won or game.menus.current != "RESULT":
+            game.menus.summary(self, won)
         game.transition("VICTORY" if won else "GAME_OVER")
         if not won:
             game.menus.veil.set_color(0, 0, 0, 1)
 
+    def level_stats(self):
+        return dict(elapsed=self.elapsed, hits=self.hits, thrown=self.thrown,
+                    traps=self.sabotage.count, slams=self.slams, stuns=self.stuns,
+                    tasks=len(self.tasks.done), available=len(self.tasks.anchors), levels=1)
+
+    def run_stats(self):
+        totals = self.level_stats()
+        for stage in getattr(self.game, "completed_stats", {}).values():
+            for key, value in stage.items():
+                totals[key] += value
+        return totals
+
     def grade(self):
         if self.gift_recovered:
             return "S+"
-        tiers = ("C", "B", "A", "S")
-        if not self.hits and self.elapsed <= 90:
-            tier = 3
-        elif not self.hits or self.hits == 1 and self.elapsed <= 120:
-            tier = 2
-        else:
-            tier = 1 if self.hits <= 2 else 0
-        return tiers[tier + self.gift_recovered]
+        stats = self.run_stats()
+        hits = stats["hits"]
+        pace = stats["elapsed"] / stats["levels"]
+        if not hits and pace <= 90:
+            return "S"
+        if not hits or (hits == 1 and pace <= 120):
+            return "A"
+        return "B" if hits <= 2 else "C" if hits <= 4 else "D"
 
     def reset(self):
         self.scare.stop()
@@ -394,7 +478,7 @@ class Round:
         self.hitstop = self.punch = 0
         self.next_decoy = uniform(12, 22)
         self.inventory = None
-        self.hits = self.thrown = 0
+        self.slams = self.stuns = self.hits = self.thrown = 0
         self.sabotage.reset()
         game = self.game
         self.audio.stop()
@@ -413,24 +497,30 @@ class Round:
         self.tap = None
         game.floor.hazards.reset()
         for door in game.floor.doors:
-            door.reset()
-        self.heartbeat = False
+            door.reset(closed=True)
         self.step_delay = self.warning = 0
         self.ornaments.reset()
         character = game.player.character
         self.ornaments.held = character.bonus_ornaments
         self.sabotage.held = character.bonus_wire_kits
         self.tasks.configure_windows(character)
-        self.active = [self.enemies[1]]
-        self.yob.walk, self.yob.hearing = Yob.walk, Yob.hearing
+        self.active = [self.yob] if self.basement else [self.enemies[1], self.yob]
+        self.yob.walk, self.yob.hearing = type(self.yob).walk, type(self.yob).hearing
         game.hud.shade.set_color(0, 0, 0, 1)
         game.hud.notice.node().set_text("")
         game.hud.alpha = 0
-        if self.outdoors:
+        if self.basement:
+            self.gift.root.hide()
+            self.gift_recovered = game.checkpoint
+            game.player.body.set_pos_hpr(0, 5, 0, 0, 0, 0)
+            game.hud.notice.node().set_text("THE COAL LIFT   /   Restore both feeds. Use B to find them.")
+            self.warning = 5
+            game.floor.update(0, self.tasks)
+        elif self.outdoors:
             self.glint.hide()
             game.floor.reset_weather()
             game.floor.facade.show()
-            game.hud.notice.node().set_text("LEVEL 2   /   THE FROZEN GROUNDS")
+            game.hud.notice.node().set_text("THE FROZEN GROUNDS   /   E to dive into snow before YOB sees you")
             self.warning = 3.5
             self.active = [self.yob, self.enemies[1]]
             game.player.body.set_pos_hpr(4, 2, 0, 90, 0, 0)
@@ -446,7 +536,7 @@ class Round:
         game.camera.set_pos_hpr(0, 0, 0, 0, 0, 0)
         if not game.lighting.flashlight_on:
             game.lighting.toggle_flashlight()
-        self.light.set_color(self.color)
+        game.lighting.drive(1, 0, 0)
         for enemy in self.enemies:
             enemy.reset()
             enemy.node.show() if enemy in self.active else enemy.node.hide()

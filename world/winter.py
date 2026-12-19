@@ -17,7 +17,7 @@ from world.traversal import Hazards
 from world.estate import STONE
 from world.dressing import coal, cream, fir, gold, red
 
-from world import frost
+from world import frost, hardware
 from world.frost import snow as SNOW, iron as IRON, stone as STONE
 LAMP = surface("Candle", (1, .59, .22), .25, emission=(4, 1.48, .31))
 FROST = surface("Frost", (.22, .36, .54), .39, emission=(.08, .14, .27))
@@ -84,6 +84,7 @@ class Yard:
             self.static.clear_model_nodes()
             self.static.flatten_strong()
         self.static = grounds
+        self.coal_hatch()
         self.watcher = self.root.attach_new_node("upper window")
         oval(self.watcher,(7.53,2,5.43),(.17,.23,.31),coal)
         oval(self.watcher,(7.53,2,4.86),(.17,.45,.44),coal)
@@ -327,6 +328,7 @@ class Yard:
             turn(p,(x,y,z),[(0,r),(.036,r+.045),(.069,r)],SNOW,36)
         frost.shadow(p,x,y,2.4)
         self.power = self.root.attach_new_node("gatehouse power")
+        self.market(p)
         for task in self.spec["task_anchors"]:
             x,y=task["x"],task["y"]
             side=-1 if y<2 else 1
@@ -345,17 +347,15 @@ class Yard:
             box(sign,"sign",(0,0,0),(2.86,.1,.46),IRON)
             lettering(sign,title,(0,-.071,-.11),.31,(1,.88,.64,1))
             for j in (-1,0,1):
-                oval(p,(x+j*.38,y+side*.59,1.1),(.108,.065,.11),gold)
                 oval(self.power,(x+j*.63,y-side*1.85,2.4),(.12,.12,.12),LAMP)
-            oval(p,(x,y+side*.91,1.53),(.105,.105,.19),LAMP)
             if task["id"]=="T2":
+                self.relays = hardware.relays(p, self.root, (x,y+.59,1.284), 1.32)
                 for j in range(7):
                     box(p,"radiator",(x-.57+.19*j,y+side*.57,.48),(.08,.09,.59),STONE)
             elif task["id"]=="T3":
-                rod(p,(x-.59,y+side*.89,1.59),(x+.59,y+side*.89,1.59),.22,gold)
+                self.crank = hardware.winch(p,self.root,x,y+side*.89)
             else:
-                for j in range(8):
-                    oval(p,(x-.56+.16*j,y+side*.56,.69),(.105,.06,.077),gold)
+                self.pin_marks = hardware.lock(p, self.root, x,y-.56)
         for i,(x,y) in enumerate(self.spec["hiding"]):
             anchor=self.root.attach_new_node("shelter")
             anchor.set_pos(x,y,0)
@@ -382,7 +382,86 @@ class Yard:
                 (.16*cos(j*pi/6),0,.071*sin(j*pi/6)) for j in range(12)
             ],.025,rust,closed=True)
 
+    def market(self,p):
+        """Three shuttered stalls give the long flanking paths some cover."""
+        for x,y,h,title in ((-6,-9,180,"TOYS"),(-21,-7.75,180,"CANDLES"),(-20,15,0,"WREATHS")):
+            stall = p.attach_new_node("market kiosk")
+            stall.set_pos_hpr(x,y,0,h,0,0)
+            self.solid(x,y,3.54,1.64)
+            frost.shadow(p,x,y,2.25)
+            box(stall,"counter",(0,0,.56),(3.53,1.63,1.21),self.wood)
+            box(stall,"ledge",(0,0,1.17),(3.67,1.77,.11),IRON)
+            box(stall,"shutters",(0,.69,1.86),(3.51,.24,1.68),self.wood)
+            for i in range(-6,7):
+                box(stall,"batten",(i*.265,-.828,.62),(.044,.044,1.02),IRON)
+                box(stall,"awning",(i*.269,-.82,2.45),(.269,.095,.36),red if i%2 else cream)
+                oval(stall,(i*.269,-.82,2.27),(.134,.051,.095),red if i%2 else cream,7)
+            for side in (-1,1):
+                box(stall,"oak post",(side*1.68,-.69,1.83),(.16,.17,1.33),self.wood)
+                roof = box(stall,"roof",(0,side*.51,2.85),(4,1.32,.16),fir)
+                roof.set_p(-side*29)
+                box(stall,"snow cap",(0,side*.51,2.991),(4.05,1.35,.16),SNOW).set_p(-side*29)
+                for j in range(3):
+                    z = 1.23+.185+j*.303
+                    box(stall,"gift",(side*(1.34-.09*j),-.19,z),(.51,.58,.35),red if j%2 else fir)
+                    box(stall,"ribbon",(side*(1.34-.09*j),-.19,z),(.072,.61,.36),gold)
+            lettering(stall,title,(0,-.9,.56),.29,(1,.87,.58,1))
+            if title=="CANDLES":
+                for k in range(-4,5):
+                    base = k*.196
+                    z = 1.52+.095*cos(k*2.19)
+                    rod(stall,(base,-.36,1.22),(base,-.36,z),.06,cream)
+                    rod(stall,(base,-.36,z),(base,-.36,z+.052),.006,coal)
+                    oval(stall,(base,-.36,z+.058),(.032,.031,.071),LAMP)
+            elif title=="WREATHS":
+                for k in range(20):
+                    a = k*pi/10
+                    x0,z0 = .334*cos(a),1.75+.334*sin(a)
+                    oval(stall,(x0,.365,z0),(.124,.131,.113),fir,7)
+                    if k%2==0:
+                        oval(stall,(x0,.241,z0),(.044,)*3,red if k%4 else gold,7)
+                for side in (-1,1):
+                    oval(stall,(side*.106,.192,1.46),(.14,.06,.092),red)
+                    box(stall,"bow",(side*.083,.192,1.369),(.08,.044,.19),red).set_r(-side*22)
+            else:
+                for i in range(-1,2):
+                    toy = stall.attach_new_node("clockwork soldier")
+                    toy.set_pos(i*.5,-.12,1.22)
+                    for side in (-1,1):
+                        dx = side*.064
+                        rod(toy,(dx,0,0),(dx,0,.225),.052,coal)
+                        rod(toy,(2.44*dx,0,.25),(2.44*dx,0,.51),.044,red)
+                        oval(toy,(dx*.72,-.121,.64),(.018,)*3,coal)
+                    rod(toy,(0,0,.19),(0,0,.52),.128,red if i else fir,n=12)
+                    for z in (.211,.428,.502):
+                        rod(toy,(0,0,z),(0,0,z+.026),.135,gold,n=12)
+                    oval(toy,(0,0,.627),(.135,)*3,cream,12)
+                    rod(toy,(0,0,.71),(0,0,.904),.153,coal,.119,12)
+                    oval(toy,(0,-.145,.774),(.039,)*3,gold)
+            for i in range(-4,5):
+                oval(self.power,(x+i*.4,y+(.91 if h else -.91),2.39),(.058,)*3,
+                     LAMP if i%2 else FROST,7)
+        # Suspended cable and bulbs follow the generator road. Snow and
+        # sight lines stay clear below the lamps.
+        for side in (-1,1):
+            x = -14+side*2.08
+            for y in (-10,14):
+                rod(p,(x,y,2.49),(x,y,4.68),.083,IRON)
+                oval(p,(x,y,4.69),(.122,)*3,SNOW)
+            last = (x,-10,4.48)
+            for j in range(1,29):
+                u = j/28
+                point = (x,-10+24*u,4.48-1.23*sin(pi*u))
+                rod(p,last,point,.019,IRON,n=5)
+                last = point
+                if j%2:
+                    a,b,c = point
+                    rod(p,point,(a,b,c-.12),.033,IRON,n=6)
+                    oval(self.power,(a,b,c-.163),(.073,.073,.09),LAMP if side<0 else FROST,7)
+
     def reset_weather(self):
+        self.last_hardware = None
+        self.crank.set_p(0)
         self.storm = self.time = self.track_distance = 0
         self.track_index = 0
         self.next_storm = Random(1984).uniform(28,38)
@@ -396,7 +475,17 @@ class Yard:
 
     def weather(self, dt, run):
         from random import uniform
+        hardware_state = (run.tasks.switches, tuple(run.tasks.pins))
+        if self.last_hardware != hardware_state:
+            self.last_hardware = hardware_state
+            for on,(lever,lamp) in zip(run.tasks.switches,self.relays):
+                lever.set_p(32 if on else -32)
+                lamp.set_material((hardware.ON if on else hardware.OFF)[0])
+            for pin, ticks in zip(self.pin_marks,run.tasks.pins):
+                pin.set_r(90*ticks)
         self.time += dt
+        if run.tasks.active == "T3":
+            self.crank.set_p((self.crank.get_p() + 290*dt)%360)
         if self.time >= self.next_storm:
             self.next_storm += uniform(28,38)
             self.storm = 8
@@ -446,6 +535,29 @@ class Yard:
         else:
             self.root.clear_light(light)
 
+    def coal_hatch(self):
+        # The cellar passage comes out just behind the grounds patrol's first step.
+        spawn = self.spec["yob_spawn"]
+        hatch = self.hatch = self.root.attach_new_node("coal chute")
+        hatch.set_pos(spawn["x"]-.92, spawn["y"], 0)
+        box(hatch, "shaft", (0,0,.028), (1.83,1.72,.055), coal)
+        self.lids = []
+        for side in (-1,1):
+            box(hatch, "sill", (side*.93,0,.055), (.07,1.82,.11), IRON)
+            pivot = hatch.attach_new_node("counterweight")
+            pivot.set_y(side*.86)
+            self.lids.append((pivot,side))
+            for i in range(5):
+                x = (i-2)*.35
+                box(pivot, "plank", (x,-side*.43,.10), (.345,.85,.078), self.wood)
+                box(pivot, "frost", (x,-side*.43,.14), (.34,.82,.03), SNOW)
+            for x in (-.58,.58):
+                box(pivot, "strap", (x,-side*.43,.11), (.09,.85,.115), IRON)
+                for y in (.12,.68):
+                    oval(pivot,(x,-side*y,.17),(.025,.025,.018),IRON,6)
+            box(pivot, "grip", (0,-side*.74,.19), (.32,.05,.07), IRON)
+            pivot.flatten_strong()
+
     def update(self, t):
         eye = self.game.camera
         for i,halo in enumerate(self.halos):
@@ -470,7 +582,31 @@ class HouseDetails:
         for cls in CHARACTER_CLASSES:
             self.prints[cls.name] = self.poster(cls())
         self.dress()
+        self.door_plates(game.floor)
         self.root.flatten_strong()
+
+    def door_plates(self, floor):
+        names = dict(entry="FOYER",gallery="GALLERY",dining="DINING HALL",
+                     kitchen="BAKERY",pantry="PANTRY",parlor="PARLOR",
+                     east="EAST HALL",trophy="TROPHY HALL",glass="GLASSHOUSE",outside="EXIT")
+        for door in floor.spec["doorways"]:
+            x,y = door["x"],door["y"]
+            vertical = door["orientation"]=="north-south"
+            for side in (-1,1):
+                # +Y is the far side of a plate facing the player at -Y.
+                dx,dy = (side,0) if vertical else (0,side)
+                room = floor.room_at((x+dx,y+dy)) or "outside"
+                if room=="outside" and door["id"]!="exit_door":
+                    continue
+                plaque = self.root.attach_new_node("room marker")
+                plaque.set_pos_hpr(x-.34*dx,y-.34*dy,2.647,
+                                   -90*side if vertical else 90*(1-side),0,0)
+                box(plaque,"gilt",(0,0,0),(1.54,.091,.321),gold)
+                hue = red if room in ("kitchen","parlor","outside") else fir
+                box(plaque,"velvet",(0,-.053,0),(1.49,.024,.277),hue)
+                for s in (-1,1):
+                    box(plaque,"star",(s*.678,-.074,0),(.069,.024,.069),gold).set_r(45)
+                lettering(plaque,names[room],(0,-.078,-.058),.15,(1,.86,.54,1))
 
     def hang(self, floor, selected=None):
         slots = iter(((5.8, 4, 180), (11.45, 0, 180), (16, 14.7, -90), (3.2, 36, 0)))
@@ -554,7 +690,7 @@ class HouseDetails:
         plaque = p.attach_new_node("award")
         plaque.set_pos(1.54, 35.69, 1.66)
         box(plaque, "frame", (0, 0, 0), (1.42, .06, .66), gold)
-        lettering(plaque, "INCIDENT  /  DEC 1984\nA. VANCE", (0, -.04, .03), .093)
+        lettering(plaque, "INCIDENT  /  DEC 1984\nYOB", (0, -.04, .03), .093)
         oval(p, (11, .35, .15), (.135, .054, .14), self.wood)
         for x in (10.955, 11.045):
             oval(p, (x, .401, .15), (.018, .015, .021), coal)

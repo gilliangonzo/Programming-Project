@@ -65,11 +65,27 @@ class Player:
         self.slide = self.slide_cd = self.recovery = self.roll = 0
         self.vault = self.vault_cd = self.heave = self.effort = 0
         self.turn = self.turn_cd = self.glance = self.shake = 0
+        self.push = (0, 0)
+        self.stomp = self.stomp_age = 0
         self.scrape = self.landed = False
 
     @property
     def crouched(self):
         return self.slide > 0 or self.eye <= self.crouched_eye + 0.025
+
+    def footstep_camera(self, dt):
+        if not self.stomp:
+            return
+        self.stomp_age += dt
+        t = self.stomp_age
+        # A downward impact, then a smaller rebound. Never move the collision body.
+        wave = getattr(self,"shake_gain",1)*self.stomp * exp(-10*t) * (sin(39*t) + .24*sin(76*t))
+        self.view.set_z(self.eye - .135*wave)
+        self.view.set_p(self.pitch - 9*self.heave - 3.25*wave)
+        if t >= .34:
+            self.stomp = 0
+            self.view.set_z(self.eye)
+            self.view.set_p(self.pitch - 9*self.heave)
 
     def cover(self, hiding):
         zone = hiding.zone_at(self.body.get_pos())
@@ -137,6 +153,7 @@ class Player:
         if movement.length_squared() > 1:
             movement.normalize()
         direction = self.body.get_quat().xform(movement)
+        self.push = direction.xy
         if not self.slide and not self.vault and self.eye >= self.standing_eye - 0.025:
             if (
                 crouch
@@ -251,7 +268,7 @@ class Player:
                     self.exhausted = False
         self.body.set_pos(nx, ny, feet)
         self.view.set_z(self.eye)
-        self.view.set_p(self.pitch - 9 * self.heave + self.shake * 6 * sin(88 * self.shake))
+        self.view.set_p(self.pitch - 9 * self.heave + getattr(self,"shake_gain",1)*self.shake * 6 * sin(88 * self.shake))
         self.distance = hypot(nx - x, ny - y)
         self.speed = self.distance / dt if dt else 0
         observed = min(1, self.speed / self.SPRINT_SPEED)

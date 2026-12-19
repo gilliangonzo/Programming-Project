@@ -23,6 +23,7 @@ class Bounds:
 class CollisionWorld:
     def __init__(self, parent):
         self.bounds = []
+        self.leaves = set()
         self.cells = defaultdict(list)
         node = CollisionNode("graybox-solids")
         node.set_from_collide_mask(BitMask32.all_off())
@@ -61,8 +62,10 @@ class CollisionWorld:
         steps = max(1, ceil(hypot(dx, dy) / (radius * 0.25)))
         dx, dy = dx / steps, dy / steps
         for _ in range(steps):
-            if not self.blocked(x + dx, y, feet, height, radius):
+            if not self.blocked(x + dx, y, feet, height, radius) and not (
+                    dx and self.leaves and any(d.resists(x,y,x+dx,y,radius) for d in self.leaves)):
                 x += dx
-            if not self.blocked(x, y + dy, feet, height, radius):
+            if not self.blocked(x, y + dy, feet, height, radius) and not (
+                    dy and self.leaves and any(d.resists(x,y,x,y+dy,radius) for d in self.leaves)):
                 y += dy
         return x, y

@@ -557,7 +557,7 @@
     {
       "id": "T2",
       "room": "kitchen",
-      "name": "Restore Fuse Box",
+      "name": "Rewire Fuse Box",
       "area": "Kitchen",
       "x": 6,
       "y": 35,
@@ -566,7 +566,7 @@
     {
       "id": "T3",
       "room": "parlor",
-      "name": "Splice Tree Lights",
+      "name": "Repeat Light Pattern",
       "area": "Parlor",
       "x": 26,
       "y": 10,
@@ -811,9 +811,10 @@
     9,
     11
   ],
+  "yob_first_patrol": [14, 7],
   "yob_spawn": {
-    "x": 30,
-    "y": 18,
+    "x": 14,
+    "y": 16,
     "z": 0
   },
   "gingerbread_spawns": [

@@ -7,7 +7,6 @@ from panda3d.core import LineSegs, TextNode
 from ui.hud import card
 from ui.menus import BONE, GOLD
 
-
 SAGE = (0.57, 0.77, 0.61, 1)
 
 
@@ -26,7 +25,7 @@ class Objectives:
         self.rows = {}
         self.tasks = game.round.tasks
         self.stations = sorted(self.tasks.anchors, key=lambda a: ("T2", "T1", "T3").index(a["id"]))
-        for key in ["exit", *(a["id"] for a in self.stations), "gift"]:
+        for key in ["exit", *(a["id"] for a in self.stations), "gift", "pages"]:
             line = self.list.attach_new_node(key)
             square = LineSegs()
             square.set_color(*GOLD)
@@ -72,11 +71,15 @@ class Objectives:
         gift = r.gift
         aspect = self.game.get_aspect_ratio()
         steps = tuple(t.steps(a["id"]) for a in self.stations)
-        recovered = gift.recovered(self.game.player)
+        recovered = r.gift_recovered if t.basement else gift.recovered(self.game.player)
         if t.unlocked and self.expanded:
             pulse = 0.5 + 0.5 * sin(r.elapsed * 4.6)
             self.rows["exit"][1].set_color_scale(1, 0.28 + 0.58 * pulse, 0.30 + 0.26 * pulse, 1)
-        state = (self.expanded, aspect, steps, len(t.done), t.unlocked, gift.carried, recovered)
+        ledger = getattr(self.game, "ledger", None)
+        found = len(ledger.found) if ledger else 0
+        safe = ledger and ledger.protected
+        state = (self.expanded, aspect, steps, len(t.done), t.unlocked, gift.carried, recovered,
+                 found, safe, r.gift_recovered)
         if state == self.previous:
             return
         self.previous = state
@@ -93,7 +96,7 @@ class Objectives:
         self.rows["exit"][0].hide()
         if t.unlocked:
             self.rows["exit"][0].show()
-            self.row("exit", "Escape through the north gate" if t.outdoors else "Escape via Entry Foyer Front Door", z)
+            self.row("exit", "Return to the south lift" if t.basement else "Escape through the north gate" if t.outdoors else "Lure Santa [Q]   /   Foyer door", z)
             z -= 0.064
         for a, count in zip(self.stations, steps):
             done = a["id"] in t.done
@@ -108,6 +111,12 @@ class Objectives:
             text = "Bonus: Gift carried \u2014 bring to Foyer"
         if t.outdoors:
             recovered = r.gift_recovered or gift.carried or recovered
-            text = "Ledger key secured" if recovered else "Bonus: Gift at NW sleigh"
+            text = "Cursed gift secured" if recovered else "Bonus: Gift at NW sleigh"
+        if t.basement:
+            text, recovered = "South lift   /   Four friends inside", t.unlocked
         self.row("gift", text, z - 0.034, recovered)
-        self.background.set_scale(0.91, 1, 0.075 - z)
+        bonus = f"[N] {found}/5" + ("   Rescue ready" if safe else " pages")
+        guide = "[B] Guide   /   Steam stuns Santa" if t.basement else f"[B] Follow memory     {bonus}"
+        self.row("pages", guide,
+                 z - .098, found == 5)
+        self.background.set_scale(0.91, 1, 0.14 - z)

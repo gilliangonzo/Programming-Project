@@ -483,7 +483,7 @@ class Paul(PlayableCharacter):
 class Seth(PlayableCharacter):
     """Mechanic with symmetrical curtain bangs."""
     name, role = "Seth", "Mechanic"
-    tagline = "20% wider oven and splice windows"
+    tagline = "20% wider oven and winch windows"
     glasses_style = "round"
     primary_color = (.145, .115, .049)
     jaw_width = 1.06
@@ -644,4 +644,10 @@ CHARACTER_CLASSES = [Paul, Seth, Sebastian, Nick, Dennis]
 
 def create_character(name: str) -> PlayableCharacter:
     """Return a fresh character, defaulting to Paul for old save files."""
+    if name == "Tnick":
+        name = "Nick"
     return next((cls for cls in CHARACTER_CLASSES if cls.name == name), Paul)()
+
+def missing_friends(chosen):
+    """The selected player is the fifth member of the group."""
+    return tuple(cls.name for cls in (Nick, Sebastian, Seth, Dennis, Paul) if cls.name != chosen)

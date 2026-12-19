@@ -98,7 +98,8 @@ class YobVisual:
         clip = self.clips["attack"]
         return self.actor.get_duration(clip) if clip else 0.55
 
-    def update(self, dt, state, phase, elapsed, speed, normal_speed, *, immediate=False, reach=0):
+    def update(self, dt, state, phase, elapsed, speed, normal_speed, *, immediate=False, reach=0,
+               rushing=False):
         clip = self.clips[state]
         if not clip and state == "chase":
             clip = self.clips["walk"]
@@ -145,6 +146,9 @@ class YobVisual:
             z = .033 * swing**2 * drive
             y = .105 * reach * drive
             pitch = -(14 + 4 * reach) * drive
+            if rushing:
+                pitch -= 9
+                roll += 11
         elif not self.clips[state]:
             if state == "walk":
                 swing = sin(phase)
@@ -156,10 +160,10 @@ class YobVisual:
                 lunge = sin(min(1, elapsed / self.attack_duration) * 3.14159)
                 y, pitch = 0.22 * lunge, -12 * lunge
         if self.eyes:
-            target = float(state == "chase")
+            target = 2.6 if rushing or state == "attack" else float(state == "chase")
             self.glint += (target - self.glint) * blend
             self.eye_material.set_emission(
-                self.eye_emission + Vec4(.62, .085, .036, 0) * self.glint
+                self.eye_emission + Vec4(1.05, .045, .015, 0) * self.glint
             )
         goal = (x, y, z, heading, pitch, roll)
         values = (*self.motion.get_pos(), *self.motion.get_hpr())

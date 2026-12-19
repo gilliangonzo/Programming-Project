@@ -1,15 +1,17 @@
 from functools import partial
-from math import exp
+from math import exp, sin
 from pathlib import Path
 
 import numpy as np
 from direct.gui import DirectGuiGlobals as DGG
 from direct.gui.DirectGui import DirectButton, DirectSlider
-from panda3d.core import Filename, TextNode, Texture, TransparencyAttrib
+from panda3d.core import Filename, Mat4, TextNode, Texture, TransparencyAttrib
 
-from engine.settings import PRESETS, RANGES
+from engine.settings import PRESETS, RANGES, FRAME_MODES
 from graphics.textures import texture_from_pixels
+from ui import title_art
 from ui.hud import card
+from entities.characters import missing_friends
 
 GOLD = (0.88, 0.70, 0.43, 1)
 CRIMSON = (0.56, 0.096, 0.132, 1)
@@ -23,11 +25,12 @@ class Menus:
     def __init__(self, g):
         self.game = g
         self.pages = {}
+        self.result_fade = 0
         self.buttons = []
         self.sliders = {}
         self.values = {}
         self.fonts = []
-        for name in ("calibrib.ttf", "georgia.ttf", "georgiab.ttf"):
+        for name in ("calibrib.ttf", "georgia.ttf", "georgiab.ttf", "consolab.ttf"):
             path = Path("C:/Windows/Fonts") / name
             font = (
                 g.loader.load_font(Filename.from_os_specific(str(path)).get_fullpath())
@@ -59,30 +62,25 @@ class Menus:
         self.hover = {}
         self.focus = None
         main = self.page("MENU")
-        self.text(main, "GINGERBREAD", -1.48, 0.494, 0.152, BONE, 2)
-        self.text(main, "HOUSE", -1.49, 0.244, 0.265, BONE, 2)
-        card(main, "crimson-line", (-1.47, -0.24, 0.168, 0.175), CRIMSON)
-        self.text(main, "A  DARK  CHRISTMAS  NIGHTMARE", -1.465, 0.084, 0.052, GOLD)
-        for i, (label, fn) in enumerate((
-            ("PLAY", g.choose_character), ("HOW TO PLAY", g.help_page),
-            ("SETTINGS", g.settings_page), ("QUIT", g.userExit)
-        )):
-            self.button(main, label, -1.455, -0.139 - i * 0.158, fn, 0.077)
+        self.build_title(main)
+        for key, step in (("arrow_up", -1), ("arrow_down", 1), ("w", -1), ("s", 1)):
+            g.accept(key, self.navigate, [step])
+        g.accept("enter", self.confirm)
         help_page = self.panel("HELP", "How to play")
         for i, line in enumerate((
-            "Restore the breaker, vent the oven and splice",
-            "the tree lights. Outside, power the north gate.",
+            "B follows a memory to the next task.",
+            "N finds a memory. Read three for one rescue.",
             "Crouch under tables with your flashlight off.",
-            "Hold E at a doorway to rig a fairy-light snare.",
-            "E reads notes. Recover the gift for the ledger.",
+            "Walk into doors. Tap E to slam, hold E to rig.",
+            "E reads notes or dives into snow. Lose Santa first.",
         )):
             self.text(help_page, line, 0.144, 0.478 - i * 0.068, 0.046)
         self.rule(help_page, 0.14, 0.126, 1.27)
         for i, (key, action) in enumerate((
             ("WASD", "Move"), ("Shift", "Sprint"), ("Ctrl", "Crouch / slide"),
-            ("Space", "Vault / splice"), ("F", "Light / recharge"), ("E", "Interact"),
-            ("Q", "Throw ornament"), ("G", "Drop gift"), ("Tab", "Objectives"),
-            ("1 2 3", "Breaker switches"), ("Esc", "Cancel / pause"), ("R", "Retry"),
+            ("Space", "Vault / winch"), ("F", "Light / recharge"), ("E", "Interact"),
+            ("Q", "Stun / distract"), ("G", "Drop gift"), ("Tab", "Objectives"),
+            ("1 2 3", "Wires / lights"), ("Esc", "Cancel / pause"), ("R", "Retry"),
         )):
             x, z = 0.14 + (i // 6) * 0.65, 0.03 - (i % 6) * 0.105
             self.text(help_page, key, x, z, 0.043, GOLD)
@@ -100,11 +98,12 @@ class Menus:
                 ("MAIN MENU", g.main_menu),
             )
         ):
-            self.button(pause, name, -1.16, 0.2 - i * 0.16, fn)
+            button = self.button(pause, name, -1.16, 0.2 - i * 0.16, fn)
+            if name == "RETRY LEVEL":
+                self.pause_retry = button
         self.controls(pause)
         intro = self.page("INTRO")
         self.strip = card(intro,"caption strip",(-1.61,1.61,-.75,-.49),(.012,.009,.014,.81))
-        self.skip = self.text(intro, "[SPACE]  SKIP", 1.45, -.84, .042, GOLD, align=TextNode.A_right)
         self.objective = self.text(
             intro,
             "Restore power. Stay unheard. Reach the front door.",
@@ -117,23 +116,8 @@ class Menus:
         )
         self.objective.set_transparency(TransparencyAttrib.M_alpha)
         result = self.page("RESULT")
-        self.run_card(result)
-        self.title = self.header(result, "Escaped")
-        self.grade_label = self.text(result, "SURVIVAL GRADE", .79, .206, .038, GOLD,
-                                     align=TextNode.A_center)
-        self.grade = self.text(result, "", .79, -.043, .245, BONE, 2, TextNode.A_center)
-        self.gift_bonus = self.text(result, "", .79, -.171, .034, GOLD, align=TextNode.A_center)
-        self.report = self.text(result, "", -1.16, -.66, .036, GOLD)
-        self.incident = self.text(result, "", -1.16, -.756, .047, BONE, 1)
-        self.stats = []
-        for i, label in enumerate(("CLEAR TIME", "CHARACTER / CLASS", "TASKS COMPLETED",
-                                   "HITS TAKEN", "ORNAMENTS THROWN", "MONSTERS SABOTAGED")):
-            z = .235 - i * .089
-            self.text(result, label, -1.16, z, .041, GRAY)
-            self.stats.append(self.text(result, "", .31, z, .046, BONE, 0, TextNode.A_right))
-        self.rule(result, -1.16, -.299, 2.26)
-        self.button(result, "RETRY LEVEL", -1.16, -.49, g.replay)
-        self.button(result, "MAIN MENU", .37, -.49, g.main_menu)
+        from ui.casefile import File
+        self.file = File(self,result)
         settings = self.panel("SETTINGS", "Settings")
         for i, (key, label) in enumerate((
             ("volume", "Master volume"), ("sfx", "Sound effects"),
@@ -163,12 +147,110 @@ class Menus:
         self.fullscreen = self.button(settings, "OFF", 1.27, -0.336, partial(self.toggle, "fullscreen"), 0.048)
         self.text(settings, "FPS counter", 0.14, -0.466, 0.048)
         self.fps = self.button(settings, "OFF", 1.27, -0.466, self.toggle, 0.048)
-        self.text(settings,"Frame pacing",.14,-.572,.043)
-        self.pacing = self.button(settings,"",.94,-.572,self.cycle_pacing,.043)
+        self.text(settings,"FPS limit",.14,-.572,.043)
+        self.text(settings,"V-Sync",1,-.572,.043)
+        self.vsync = self.button(settings,"",1.27,-.572,partial(self.toggle,"vsync"),.043)
+        self.pacing = self.button(settings,"",.53,-.572,self.cycle_pacing,.043)
+        advanced=self.panel("ADVANCED","Sound & comfort")
+        self.button(settings,"MORE",.68,-.704,partial(self.show,"ADVANCED"),.054)
+        for i,(key,title) in enumerate((("music","Music"),("voice","Dialogue"),("ambience","Ambience"),
+                                      ("scares","Scare effects"),("shake","Camera shake"),
+                                      ("text_speed","Typing speed"),("text_size","Text size"))):
+            z=.447-i*.119
+            self.text(advanced,title,.14,z,.048)
+            self.values[key]=self.text(advanced,"",1.42,z,.043,GOLD,0,TextNode.A_right)
+            self.sliders[key]=DirectSlider(parent=advanced,range=RANGES[key],value=g.settings[key],
+                pos=(.944,0,z+.018),scale=.293,frameSize=(-1,1,-.014,.014),frameColor=(.33,.22,.15,1),
+                relief=DGG.FLAT,thumb_relief=DGG.FLAT,thumb_frameSize=(-.038,.038,-.088,.088),
+                thumb_frameColor=GOLD,command=partial(self.slide,key))
+            self.readout(key)
+        self.extra={}
+        for i,(key,title) in enumerate((("invert","Invert mouse Y"),("reduce_flash","Reduce light pulses"))):
+            z=-.39-.119*i
+            self.text(advanced,title,.14,z,.048)
+            self.extra[key]=self.button(advanced,"",1.27,z,partial(self.toggle,key),.048)
+        self.button(advanced,"BACK",.14,-.70,partial(self.show,"SETTINGS"),.054)
+        self.button(advanced,"APPLY",1.14,-.70,g.apply_settings,.054)
         self.sync()
         self.rule(settings, 0.14, -0.62, 1.27)
         self.button(settings, "APPLY", 0.16, -0.704, g.apply_settings, 0.054)
         self.button(settings, "BACK", 1.25, -0.704, g.close_settings, 0.054)
+
+    def build_title(self, main):
+        g = self.game
+        def symbol(parent, name, x, z, radius):
+            path = card(parent, name, (-radius, radius, -radius, radius), GOLD)
+            path.set_texture(title_art.icon(name))
+            path.set_pos(x, 0, z)
+            return path
+
+        from engine.version import VERSION
+        self.text(main, f"v{VERSION}", -.196, -.824, .041, GRAY, 3)
+        from ui.vhs import TitleTape
+        self.tape=TitleTape(self,main)
+        title=main.attach_new_node("letterpress")
+        title.set_pos_hpr(-.82,0,.546,0,0,-3)
+        for i,c in enumerate("GINGERBREAD"):
+            letter=self.text(title,c,(i-5)*.128,.04+.015*sin(i*3.8),.158,BONE,2,TextNode.A_center)
+            letter.set_r(4*sin(9*i))
+        for i,c in enumerate("HOUSE"):
+            letter=self.text(title,c,(i-2)*.274,-.245+.022*sin(i*4.6),.341,
+                             (.79+.08*sin(i),.14,.115,1),2,TextNode.A_center)
+            letter.set_r(4*sin(i*5))
+        for offset,tint in ((-.009,(.05,.8,1,.44)),(.011,(1,.04,.14,.46))):
+            ghost=title.copy_to(main)
+            ghost.set_x(title.get_x()+offset)
+            ghost.set_transparency(TransparencyAttrib.M_alpha)
+            ghost.set_bin("fixed",40)
+            for glyph in ghost.get_children():
+                glyph.node().set_text_color(*tint)
+        self.ribbon=card(main,"pencil mark",(-1.435,-1.34,-.005,.005),RED)
+        self.pointer=symbol(main,"next",-1.37,0,.031)
+        def credits():
+            g.in_settings=True
+            self.show("CREDITS")
+        credits_page=self.panel("CREDITS","Credits")
+        for i,line in enumerate(("Gingerbread House","Built with Panda3D and simplepbr",
+                                 "Music box arrangements","Silent Night  /  Jingle Bells  /  Shchedryk",
+                                 "Recordings and effects","Mixkit, SFXMint and contributing artists",
+                                 "Full audio credits in Licenses / Audio.md")):
+            self.text(credits_page,line,.14,.41-i*.137,.05,GOLD if i in (0,2,4) else BONE)
+        self.button(credits_page,"BACK",.14,-.67,g.close_settings,.057)
+        self.home_buttons = []
+        self.icons = {}
+        for i, (label, fn) in enumerate((
+            ("Play", g.choose_character), ("How to Play", g.help_page),
+            ("Settings", g.settings_page), ("Credits", credits), ("Quit", g.userExit)
+        )):
+            z = .081 - i*.159
+            button = self.button(main, label, -1.228, z-.029, fn, .083)
+            button["text_font"] = self.fonts[3]
+            button["text2_fg"] = (1, .95, .84, 1)
+            button["text1_fg"] = GOLD
+            button["frameSize"] = (-3.13, 12, -.68, 1.36)
+            self.home_buttons.append(button)
+            self.icons[button] = self.text(main,f"{i+1:02}",-1.536,z,.046,GRAY,3)
+            self.icons[button].node().set_transform(Mat4.translate_mat(0,0,-.32))
+
+        self.selected = 0
+        self.ribbon.set_z(.081)
+        self.pointer.set_z(.081)
+        self.hint = self.text(main, "", -1.445, -.824, .048, GRAY, 3)
+
+    def navigate(self, step):
+        if self.current != "MENU":
+            return
+        self.enter(self.home_buttons[(self.selected + step) % len(self.home_buttons)], None)
+
+    def confirm(self):
+        if self.current == "MENU":
+            self.home_buttons[self.selected]["command"]()
+        elif self.current == "SELECT" and self.game.selection.stage:
+            self.game.selection.start()
+        elif self.current in ("HELP","CREDITS"):
+            self.game.close_settings()
+        elif self.current in ("SETTINGS","ADVANCED"):
+            self.game.apply_settings()
 
     def run_card(self, page):
         background = card(page, "smoked glass", (-1.32, 1.28, -.891, .836),
@@ -181,12 +263,11 @@ class Menus:
         page = self.page(key)
         page.set_bin("fixed", 43)
         card(page, "glass", (0.012, 1.544, -0.824, 0.824), (0.027, 0.024, 0.039, 0.85))
-        for z in (-0.824, 0.824):
+        for z in (.824,):
             self.rule(page, 0.012, z, 1.532)
-        for x in (0.012, 1.54):
-            card(page, "panel-edge", (x, x + 0.004, -0.824, 0.824), CRIMSON)
+
         self.text(page, title, 0.134, 0.626, 0.093, BONE, 1)
-        self.rule(page, 0.14, 0.553, 1.27)
+        self.rule(page, 0.14, 0.553, .33)
         return page
 
     def page(self, key):
@@ -234,27 +315,49 @@ class Menus:
         return button
 
     def enter(self, button, event):
+        if button in self.home_buttons:
+            if self.home_buttons[self.selected]!=button:
+                self.tape.hit=.48
+            self.selected = self.home_buttons.index(button)
         if self.focus != button:
             self.focus = button
-            self.game.round.audio.play("task_tick", volume=0.16)
+            self.game.round.audio.play("cloth", volume=.12, pitch=1.65)
 
     def leave(self, button, event):
         if self.focus == button:
             self.focus = None
 
     def update(self, dt):
+        if self.result_fade:
+            self.result_fade = max(0,self.result_fade-dt)
+            self.pages["RESULT"].set_alpha_scale(1-self.result_fade/.32)
         self.root.set_scale(min(1, self.game.get_aspect_ratio() / 1.61))
+        if not self.pages["MENU"].is_hidden():
+            t = self.game.menu_time
+            if self.current=="MENU":
+                self.tape.update(dt)
+            target_z = self.icons[self.home_buttons[self.selected]].get_z()
+            z = self.ribbon.get_z() + (target_z - self.ribbon.get_z()) * (1 - exp(-24*dt))
+            self.ribbon.set_z(z)
+            self.pointer.set_z(z)
+            self.pointer.set_x(-1.357 + .012*sin(4*t))
         shift = 16 / max(1, self.game.win.get_y_size() * self.root.get_sx())
         for button, (marker, amount) in self.hover.items():
-            target = float(self.focus == button and not button.is_hidden())
+            home = button in self.icons
+            active = self.home_buttons[self.selected] == button if home else self.focus == button
+            target = float(active and not button.is_hidden())
             if amount == target:
                 continue
             amount += (target - amount) * (1 - exp(-17 * dt))
             if abs(amount - target) < 0.01:
                 amount = target
             self.hover[button] = (marker, amount)
-            marker.set_alpha_scale(amount)
-            button["text_pos"] = (shift * amount / button.get_sx(), 0)
+            if home:
+                self.icons[button].set_scale(.046*(1 + .16*amount))
+                button["text_pos"] = (.32 * amount, 0)
+            else:
+                marker.set_alpha_scale(amount)
+                button["text_pos"] = (shift * amount / button.get_sx(), 0)
 
     def rule(self, page, x, y, width):
         card(page, "hairline", (x, x + width, y, y + 0.003), LINE)
@@ -276,7 +379,7 @@ class Menus:
         )
         self.text(
             page,
-            "Sprint+Ctrl  Slide    |    Space  Vault / Splice    |    1/2/3  Breaker    |    G  Drop Gift    |    C / MMB  Look Back    |    X  180° Turn",
+            "Sprint+Ctrl  Slide    |    Space  Vault / Winch    |    1/2/3  Panels    |    G  Drop Gift    |    C / MMB  Look Back    |    X  180° Turn",
             -1.16,
             -0.832,
             0.041,
@@ -284,6 +387,17 @@ class Menus:
         )
 
     def show(self, key):
+        self.tape.show(key=="MENU")
+        self.current = key
+        if key == "PAUSED":
+            if self.game.previous == "INTRO":
+                self.pause_retry.hide()
+            else:
+                self.pause_retry.show()
+        if key == "MENU":
+            self.hint.node().set_text("W / S    Navigate         ENTER    Select")
+        elif key in ("HELP", "SETTINGS"):
+            self.hint.node().set_text("ESC    Back" if key == "HELP" else "ENTER    Apply         ESC    Back")
         if key in ("ESCAPING", "ENDING"):
             key = "INTRO"
         self.focus = None
@@ -299,32 +413,43 @@ class Menus:
             self.veil.set_color(0.009, 0.009, 0.014, {"INTRO": 1, "PAUSED": .54, "ESCAPING": 0}.get(key, .84))
 
     def caption(self, line, alpha=1):
-        self.objective.node().set_text(line)
+        g = self.game
+        g.round.audio.dialogue(line,g.player.character.name,min(.1,g.clock.get_dt()))
+        self.objective.set_scale((.061 if self.strip.is_hidden() else .051)*g.settings["text_size"])
+        self.objective.node().set_text(g.round.audio.visible)
         self.objective.set_alpha_scale(alpha)
         self.strip.set_alpha_scale(alpha)
 
     def summary(self, r, won):
-        self.title.node().set_text(("The Ledger of 1984" if r.gift_recovered else "Escaped") if won else "Game over")
+        self.title.node().set_text("Christmas Morning" if won else "Game over")
         self.grade.node().set_text(r.grade() if won else "")
         self.grade_label.show() if won else self.grade_label.hide()
         self.gift_bonus.node().set_text(
             ("CURSED GIFT RECOVERED" if r.gift_recovered else "CURSED GIFT LEFT BEHIND") if won else ""
         )
         character = r.game.player.character
-        self.report.node().set_text("" if won else "OFFICIAL INCIDENT REPORT")
-        self.incident.node().set_text("" if won else character.get_incident_report(r.killer))
+        found = len(r.game.ledger.found)
+        self.report.node().set_text(f"MEMORIES FOUND     {found} / 5" if won else "OFFICIAL INCIDENT REPORT")
+        friends = missing_friends(character.name)
+        outcome = f"{character.name}, {friends[0]}, {friends[1]}, {friends[2]} and {friends[3]} made it home."
+        self.incident.node().set_text(outcome if won else character.get_incident_report(r.killer))
+        totals = r.run_stats()
+        elapsed = int(totals['elapsed'])
         for path, value in zip(
             self.stats,
             (
-                f"{int(r.elapsed // 60):02}:{int(r.elapsed % 60):02}",
+                f"{elapsed // 60:02}:{elapsed % 60:02}",
                 f"{character.name} / {character.role}",
-                f"{len(r.tasks.done)} / {len(r.tasks.anchors)}",
-                r.hits,
-                r.thrown,
-                r.sabotage.count,
+                f"{totals['tasks']} / {totals['available']}",
+                totals["hits"],
+                totals["thrown"],
+                totals["traps"],
+                totals["slams"],
+                totals["stuns"],
             ),
         ):
             path.node().set_text(str(value))
+        self.file.begin(r,won)
 
     def readout(self, key):
         v = self.game.settings[key]
@@ -350,11 +475,14 @@ class Menus:
         self.sync()
 
     def cycle_pacing(self):
-        modes = ("60 FPS", "UNCAPPED", "V-SYNC")
-        self.game.change("frame_mode", modes[(modes.index(self.game.settings["frame_mode"])+1)%3])
+        modes = FRAME_MODES
+        self.game.change("frame_mode", modes[(modes.index(self.game.settings["frame_mode"])+1)%len(modes)])
         self.sync()
 
     def sync(self):
+        for key,b in self.extra.items():
+            b["text"]="ON" if self.game.settings[key] else "OFF"
+        self.vsync["text"] = "ON" if self.game.settings["vsync"] else "OFF"
         self.pacing["text"] = self.game.settings["frame_mode"]
         for name, button in self.options.items():
             button["text0_fg"] = RED if name == self.game.settings["quality"] else GRAY

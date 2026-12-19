@@ -8,7 +8,7 @@ from engine.settings import save
 from entities.characters import CHARACTER_CLASSES
 from graphics.geometry import surface, turn
 from ui.hud import card
-from ui.menus import BONE, GOLD, GRAY, CRIMSON
+from ui.menus import BONE, CRIMSON, GOLD, GRAY
 
 
 class Selection:
@@ -18,13 +18,13 @@ class Selection:
         self.level = 1
         menu = game.menus
         page = menu.page("SELECT")
-        menu.text(page, "CHOOSE YOUR CHARACTER", -1.47, .768, .088, BONE, 2)
+        menu.text(page, "WHO FOUND THE TAPE?", -1.47, .768, .088, BONE, 2)
         menu.rule(page, -1.46, .693, 1.43)
         self.level_button = menu.button(page, "LEVEL 1   /   ESTATE", -.81, .563, self.cycle_level, .046)
         self.highlight = card(page, "choice", (-1.48, -1.465, -.022, .06), CRIMSON)
         for i, cls in enumerate(CHARACTER_CLASSES):
             menu.button(page, cls.name, -1.396, .536 - i * .114, partial(self.select, i), .069)
-        menu.text(page, "A / D    or    LEFT / RIGHT", -.79, .082, .039, GRAY)
+        menu.text(page, "A / D   Choose      L   Level      ENTER   Start", -.86, .082, .039, GRAY)
         card(page, "loadout", (-1.49, .015, -.658, -.022), (.024, .018, .028, .86))
         self.title = menu.text(page, "", -1.415, -.142, .076, GOLD, 1)
         self.perk = menu.text(page, "", -1.413, -.226, .052)
@@ -42,10 +42,14 @@ class Selection:
         menu.button(page, "BACK", -.535, -.815, self.back, .065)
         for key, step in (("a", -1), ("arrow_left", -1), ("d", 1), ("arrow_right", 1)):
             game.accept(key, self.cycle, [step])
+        game.accept("l", self.cycle_level)
 
     def cycle_level(self):
-        self.level = 3-self.level
-        self.level_button["text"] = "LEVEL 2   /   GROUNDS" if self.level == 2 else "LEVEL 1   /   ESTATE"
+        if not self.stage:
+            return
+        self.level = self.level % 3 + 1
+        self.level_button["text"] = ("LEVEL 1   /   ESTATE", "LEVEL 2   /   GROUNDS",
+                                     "LEVEL 3   /   CELLAR")[self.level-1]
 
     def open(self):
         self.close()
@@ -94,7 +98,7 @@ class Selection:
         self.bonus.node().set_text("STARTING BONUS     " + bonus)
         for bar, score in zip(self.bars, self.character.ratings):
             bar.set_sx(score)
-        self.game.round.audio.play("task_tick", volume=.22)
+        self.game.round.audio.play("cloth", volume=.32,pitch=1.36)
 
     def update(self, dt):
         self.age += dt

@@ -4,6 +4,7 @@ from panda3d.core import Vec3
 
 from graphics.geometry import oval, rod, surface
 from systems.navigation import clear_view
+from graphics.starling import spark
 
 
 class Ornaments:
@@ -22,10 +23,15 @@ class Ornaments:
             oval(template, (-0.054, 0.054, 0.05), (0.012,) * 3, shine)
             template.flatten_strong()
         self.items = []
+        self.glints = []
         for pos in floor.spec["ornaments"]:
             item = template.copy_to(floor.root)
             item.set_pos(*pos)
             self.items.append(item)
+            glint = spark(item)
+            glint.set_pos(-.035,0,.096)
+            glint.set_scale(.068)
+            self.glints.append(glint)
         self.pool = []
         for _ in range(2):
             ball = template.copy_to(floor.root)
@@ -47,6 +53,7 @@ class Ornaments:
 
     def reset(self):
         self.held = 0
+        self.time = 0
         self.flights = {}
         self.powered = set()
         self.bursts = {}
@@ -95,6 +102,11 @@ class Ornaments:
             break
 
     def update(self, dt, enemies=()):
+        self.time += dt
+        for i,glint in enumerate(self.glints):
+            glint.set_scale(.064+.122*max(0,sin(self.time*3.4+i*1.61))**10)
+        stunned = False
+        bosses = [e for e in enemies if e.kind == "the_yob"] if self.flights else ()
         for i, (origin, age) in list(self.bursts.items()):
             age += dt
             for j, shard in enumerate(self.pool[i][1]):
@@ -117,15 +129,26 @@ class Ornaments:
                 h = dt / steps
                 v.z -= 9.81 * h
                 pos = ball.get_pos() + v * h
-                if (
-                    self.floor.collision.blocked(pos.x, pos.y, pos.z - 0.085, 0.17, 0.085)
-                    or pos.z < 0
-                ):
+                # Resolve solids first so glass cannot hit through a closed door.
+                wall = pos.z < .085 or self.floor.collision.blocked(
+                    pos.x, pos.y, pos.z - .085, .17, .085)
+                hit = None if wall else next((e for e in bosses
+                    if pos.z <= e.height+.07 and dist(pos.xy,e.node.get_pos().xy) <= e.radius+.05),None)
+                if wall or hit:
                     ball.hide()
                     self.audio.play("ornament_shatter", ball)
                     powered = i in self.powered
                     self.powered.discard(i)
-                    self.noise.emit_noise(ball.get_pos(), 22 if powered else 14, kind="ornament")
+                    if hit:
+                        if not hit.stun:
+                            hit.shock()
+                            hit.stun = 3.25 if powered else 2.15
+                            hit.attack_remaining = 0
+                            self.audio.play("vault_thud", hit.node)
+                            stunned = True
+                        self.noise.emit_noise(ball.get_pos(),14,kind="impact")
+                    else:
+                        self.noise.emit_noise(ball.get_pos(), 22 if powered else 14, kind="ornament")
                     if powered:
                         self.audio.play("sabotage_zap", ball, volume=.55)
                         for enemy in enemies:
@@ -136,3 +159,4 @@ class Ornaments:
                     del self.flights[i]
                     break
                 ball.set_pos(pos)
+        return stunned

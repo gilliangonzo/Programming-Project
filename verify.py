@@ -32,6 +32,40 @@ def check_mount(floor, frame, width, height, depth):
             assert not clear_view(floor.collision.bounds, front, back), (frame, front)
 
 
+def check_report_and_settings():
+    from engine.settings import FRAME_MODES, save
+    from systems.round import Round
+    from types import SimpleNamespace
+
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "preferences.json"
+        prefs = load(path)
+        assert prefs["frame_mode"] == "UNCAPPED" and not prefs["vsync"]
+        for mode in FRAME_MODES:
+            for sync in (True, False):
+                prefs.update(frame_mode=mode, vsync=sync)
+                save(path, prefs)
+                assert load(path) == prefs
+        path.write_text('{"frame_mode":"V-SYNC"}')
+        assert load(path)["vsync"] and load(path)["frame_mode"] == "UNCAPPED"
+
+    r = Round.__new__(Round)
+    r.game = SimpleNamespace(completed_stats={})
+    r.elapsed = 89
+    r.sabotage = SimpleNamespace(count=1)
+    r.tasks = SimpleNamespace(done=[1,2,3], anchors=[1,2,3])
+    r.gift_recovered = False
+    r.stuns = r.hits = r.slams = r.thrown = 0
+    for level in (1,2):
+        r.game.completed_stats[level] = r.level_stats()
+    assert r.run_stats()["tasks"] == 9 and r.run_stats()["elapsed"] == 267
+    for r.hits, grade in ((0,"S"),(1,"A"),(2,"B"),(4,"C"),(5,"D")):
+        assert r.grade() == grade
+    r.gift_recovered = True
+    assert r.grade() == "S+"
+    print("PASS: campaign report, grade thresholds and frame settings")
+
+
 def check_vectors():
     """Flag right-hand Panda vectors, including the original dt * (spring + damping)."""
     root = Path(__file__).parent
@@ -74,6 +108,34 @@ def check_vectors():
                 if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
                     assert not vector(node.right), (path, node.lineno, ast.unparse(node))
     print("PASS: scalar-left vector audit across", len(files), "Python files")
+
+
+def check_wiring_shortcuts():
+    from unittest.mock import patch
+    from systems.circuit import Circuit, HOUSE, YARD
+
+    # One legal route with spare contacts for every socket layout.
+    shortcuts = (
+        ("65AF", "KLGHID89", "4327C"),
+        ("CBGF", "A50123", "498DI"),
+        ("CDE", "IHGL", "KFA5012349"),
+        ("87CH", "GLMNO", "JE943210"),
+        ("106CIOUVWXY", "GHNT", "MSRQPJD7"),
+        ("98EK", "7DCIOPVW", "601234A"),
+        ("EFGM", "WVUOIC601234A", "PJKLRXYZTN"),
+        ("DC6012345BHNTSY", "QKE8", "MLRXWVPO"),
+    )
+    for layout, routes in zip(HOUSE + YARD, shortcuts, strict=True):
+        with patch("systems.circuit.choice", return_value=layout), patch("systems.circuit.randrange", return_value=0):
+            board = Circuit(layout in YARD)
+        for route in routes:
+            assert not board.solved
+            for step, char in enumerate(route):
+                y, x = divmod(int(char, 36), board.size)
+                board.input(("draw" if step else "start", (x, y)))
+                assert not board.fault
+        assert board.solved and board.used < len(board.cells)
+    print("PASS: all eight wiring layouts allow unused tiles")
 
 
 def check_assets():
@@ -227,6 +289,7 @@ def check_sabotage(g, counts):
             assert enemy.node.get_x() == 16
         assert enemy.stun == 0 and enemy.rage == (6 if enemy is r.yob else 0)
     assert wire.count == 2
+    g.floor.doors[0].reset()
     # Bait a moving boss through the door with an actual ornament impact.
     wire.held = 1
     rig()
@@ -265,6 +328,36 @@ def check_sabotage(g, counts):
     print("PASS: 3 kits, carry cap, setup, crouch, snap, both stun durations, rage, pool reset")
 
 
+def lure_guard(g):
+    r, p = g.round, g.player
+    p.body.set_pos_hpr(14, 5, 0, 0, 0, 0)
+    r.ornaments.held = 0
+    r.ornaments.items[0].hide()
+    r.update(.01, False)
+    assert r.yob.guard and not r.yob.door_clear and r.ornaments.nearby(p)
+    # Even a stunned guard cannot be bypassed without breaking an ornament.
+    p.body.set_pos(8.54, 2, 0)
+    r.yob.stun = .01
+    r.update(.01, False)
+    assert not r.finished
+    p.body.set_pos(14, 5, 0)
+    r.noise.emit_noise((14, 5), 14, kind="task")
+    r.noise.emit_noise((9, 2), 14, kind="task")
+    r.update(.01, True)
+    assert r.yob.state == "GUARD" and not r.yob.lure and r.ornaments.held
+    g.toss()
+    for _ in range(100):
+        r.update(.05, False)
+        if r.yob.door_clear:
+            break
+    assert r.yob.door_clear and not r.finished
+    p.body.set_pos_hpr(10.5, 2, 0, 90, 0, 0)
+    for _ in range(11):
+        p.move(.05, 0, 1, sprint=True, crouch=False)
+    assert dist(p.body.get_pos().xy, r.tasks.exit) < .65
+    assert not g.floor.collision.blocked(*p.body.get_pos(), p.eye, p.radius)
+
+
 def check_traversal(g, counts):
     f, p, r = g.floor, g.player, g.round
     g.play()
@@ -279,17 +372,51 @@ def check_traversal(g, counts):
         p.move(0.01, 0, forward, sprint=sprint, crouch=low, **keys)
         p.hand.update(0.01, p, 0, p.sprinting, g.camLens)
 
-    p.body.set_pos(10, 11.45, 0)
-    r.update(0.01, True)
-    assert f.doors[2].duration and not r.tasks.active
-    f.doors[2].update(0.48, p, [])
-    assert f.doors[2].closed
-    r.update(0.01, False)
-    assert r.tasks.prompt == "[E] OPEN"
-    r.update(0.01, True)
-    f.doors[2].update(0.48, p, [])
-    assert not f.doors[2].closed
+    assert all(d.closed and d.node.get_h() == d.base for d in f.doors)
+    for d in f.doors:
+        lo,hi = d.node.get_tight_bounds(f.root)
+        assert dist(((lo.x+hi.x)/2,(lo.y+hi.y)/2), d.center) < .01
+    # The closer holds for bodies on either approach, then seats the latch.
+    for d in f.doors:
+        for side in (-1, 1):
+            q = list(d.center)
+            q[d.axis] += side*(p.radius+.08)
+            p.body.set_pos(*q,0)
+            d.push(p.body.get_pos(),r.audio,running=side>0)
+            for _ in range(45):
+                d.update(.05,p,[])
+            assert not d.closed and d in f.collision.leaves
+            q[d.axis] -= side*3
+            p.body.set_pos(*q,0)
+            for _ in range(48):
+                d.update(.05,p,[])
+            assert d.closed and d not in f.collision.leaves
     r.reset()
+    # His first patrol reaches the foyer without a task, noise or henchman alarm.
+    for _ in range(225):
+        r.update(.05, False)
+        if r.yob.state == "CHASE":
+            break
+    assert not f.doors[1].closed and r.yob.state == "CHASE" and p.stomp
+    assert not r.finished and not r.stage
+    for side in (-1, 1):
+        r.reset()
+        p.body.set_pos_hpr(14, 8 + side*(p.radius+.08), 0, 180 if side > 0 else 0, 0, 0)
+        r.update(.01, True)
+        leaf = f.doors[1]
+        assert leaf.closed and not leaf.duration
+        move()
+        r.update(.01, False)
+        assert leaf.duration and leaf.swing * side < 0
+        leaf.update(.35, p, [])
+        assert not leaf.closed
+        r.yob.node.set_pos(14, 8-side*.53, 0)
+        r.update(.01, True)
+        leaf.update(.18, p, r.active)
+        assert leaf.closed and leaf.latched and r.yob.stun and p.shake
+        assert abs(r.yob.node.get_y()-8) > .9
+    r.reset()
+    door.reset()
     wire.held = 1
     p.body.set_pos_hpr(14.9, 6, 0, -90, 0, 0)
     for _ in range(24):
@@ -378,6 +505,7 @@ def check_traversal(g, counts):
 
     for menu in (False, True):
         r.reset()
+        door.reset()
         p.body.set_pos(16.48, 6, 0)
         move(True)
         r.update(0.01, True)
@@ -400,13 +528,15 @@ def check_traversal(g, counts):
             enemy.update(0.05, p, None, [], r.audio)
             assert not door.closed
             if enemy is not r.yob:
-                assert not door.broken
-                door.start("CLOSE")
+                assert door.broken
+                door.reset()
+                door.start("SLAM")
                 door.update(0.48, p, [])
         assert door.broken and door.node.is_hidden() and wire.wooden
         wire.update(0.02, p, 0)
         assert not wire.sparks[0][0].is_hidden()
         assert clear_view(f.collision.bounds, (15, 6, 1), (17, 6, 1))
+        f.doors[1].reset()
         f.doors[1].start("CLOSE")
         f.doors[1].update(0.48, p, [])
         assert f.doors[1].closed
@@ -417,12 +547,15 @@ def check_traversal(g, counts):
         else:
             r.finish(r.yob)
             g.messenger.send("r")
+            assert g.state=="JUMPSCARE"
+            r.scare.update(r.scare.DURATION)
+            g.messenger.send("r")
             g.advance_intro(3)
         assert counts() == base and all(
-            not d.closed and not d.broken and not d.node.is_hidden() for d in f.doors
+            d.closed and not d.broken and not d.node.is_hidden() for d in f.doors
         )
         assert all(s.is_hidden() for s, _ in wire.sparks)
-    print("PASS: slam, LOS, 4s pry, 2.18s breach, pooled splinters, R and menu resets")
+    print("PASS: slam, LOS, 4s henchman breach, 2.18s breach, pooled splinters, R and menu resets")
 
 
 def check_mansion(g):
@@ -432,6 +565,8 @@ def check_mansion(g):
     spec = f.spec
     spawn = spec["player_spawn"]
     start = (spawn["x"], spawn["y"])
+    for leaf in f.doors:
+        leaf.reset()
     grid = Routes(f.collision, start, 0.95, p.radius)
     assert "wardrobe" in f.models and "table" in f.models
     assert len(f.tiles) == 72
@@ -521,7 +656,37 @@ def check_mansion(g):
     print("PASS: all table approaches, wardrobe, slide and crouch, flashlight and enemy visibility")
 
 
-def finish_yard(g, skip=None):
+def solve_station(tasks, player, task):
+    tasks.update(.01, player, False)
+    tasks.update(.01, player, True)
+    assert tasks.active == task
+    if task == "T2":
+        tasks.update(.01, player, False, keys=(1,2,3))
+        assert not tasks.steps("T2")
+        for path in tasks.circuit.solution:
+            stroke = [("start", path[0])] + [("draw", cell) for cell in path[1:]]
+            tasks.update(.01, player, False, keys=stroke)
+    elif task == "T1" and tasks.outdoors:
+        for i in range(3):
+            for _ in range((-tasks.pins[i]) % 4):
+                tasks.update(.02,player,False,keys=(i+1,))
+    elif task == "T3" and not tasks.outdoors:
+        for _ in range(3):
+            while tasks.playback:
+                tasks.update(.05,player,False)
+            tasks.update(.01,player,False,keys=tasks.sequence)
+    else:
+        for _ in range(3):
+            tasks.update(.01,player,True)
+            for _ in range(150):
+                if tasks.target[0] <= tasks.needle <= tasks.target[1]:
+                    break
+                tasks.update(.01,player,True)
+            tasks.update(0,player,task=="T3",keys=("space",))
+    assert task in tasks.done
+
+
+def finish_yard(g):
     assert g.state == "PLAYING" and g.level == 2 and not g.house.root.get_parent()
     p, r = g.player, g.round
     assert p.collision is g.yard.collision
@@ -536,29 +701,72 @@ def finish_yard(g, skip=None):
         [(a["id"], a["x"], a["y"]) for a in r.tasks.anchors], 1
     ):
         p.body.set_pos(x, y, 0)
-        r.tasks.update(0.05, p, False)
-        if task == "T2":
-            r.tasks.update(0.05, p, True, keys=(1, 2, 3))
-        else:
-            for _ in range(3):
-                for _ in range(11):
-                    r.tasks.update(0.05, p, True)
-                r.tasks.update(0.05, p, True, keys=("space",) if task == "T3" else ())
-                if task == "T1":
-                    r.tasks.update(0, p, False)
+        solve_station(r.tasks, p, task)
         r.update(0.05, False)
         assert r.stage == index
     assert r.tasks.unlocked
     p.body.set_pos(-35.4,2,0)
     r.update(.01,False)
     assert g.state == "ENDING"
-    g.ending.update(5)
+    e = g.ending
+    assert len(set((*e.friends,e.hero))) == 5 and e.hero == p.character.name
+    for key in ("space","escape","r","e"):
+        g.messenger.send(key)
+        assert g.state=="ENDING" and e.phase=="capture"
+    e.update(3)
+    assert g.yard.exit_panel.get_y()==0
+    e.update(5)
+    assert e.cellar.get_parent()==g.render and e.boss.get_parent()==e.cellar
     g.graphicsEngine.render_frame()
-    if skip:
-        g.messenger.send(skip)
-    else:
-        g.ending.update(2)
+    e.update(5.1)
+    assert e.santa.visual.darkness == 0
+    first = g.menus.objective.node().get_text()
+    for _ in range(6):
+        e.update(1/60)
+    assert len(g.menus.objective.node().get_text()) > len(first)
+    e.update(4.4)
+    assert 0 < e.santa.visual.darkness < 1
+    e.update(e.CAPTURE-e.elapsed+.001)
+    assert g.level==3 and g.state=="PLAYING" and g.floor is g.cellar
+    assert not e.cellar.get_parent() and not g.yard.root.get_parent()
+    r = g.round
+    assert r.active==[r.yob] and r.yob.node.get_parent()==g.cellar.root
+    assert r.yob.visual.actor.find("**/head/iron death mask")
+    p.body.set_pos(0,24,0)
+    r.tasks.update(.01,p,True)
+    assert not r.tasks.active
+    start = (0,5)
+    for i,a in enumerate(r.tasks.anchors):
+        point = (a["x"],a["y"]-.6)
+        path = r.yob.routes.path(start,point)
+        assert path and dist(path[-1],point)<.7
+        p.body.set_pos(*point,0)
+        solve_station(r.tasks,p,a["id"])
+        r.update(.01,False)
+        assert r.stage == i+1
+        start = point
+    assert r.tasks.unlocked and r.yob.walk > type(r.yob).walk
+    assert r.yob.routes.path(start,(0,4))
+    p.body.set_pos(0,4,0)
+    r.update(.01,False)
+    assert g.state=="ENDING" and e.phase=="escape"
+    for key in ("space","escape","r"):
+        g.messenger.send(key)
+        assert g.state=="ENDING"
+    e.update(5)
+    assert e.deck.get_z()>1
+    e.update(6)
+    assert g.cellar.root.is_hidden() and e.road.root.get_parent()==g.render
+    g.graphicsEngine.render_frame()
+    e.update(7)
+    assert g.state=="ENDING" and g.menus.file.seal.is_hidden()
+    e.update(4)
+    assert not g.menus.file.seal.is_hidden()
+    e.update(2)
+    assert not e.cellar.get_parent() and not g.cellar.root.is_hidden()
     assert g.state == "VICTORY"
+    assert not g.ending.road.root.get_parent() and not g.yard.root.is_hidden()
+    assert g.menus.title.node().get_text() == "Christmas Morning"
 
 
 def check_horror(g):
@@ -573,24 +781,27 @@ def check_horror(g):
         g.task_keys.clear()
 
     p.body.set_pos(*anchors["T2"])
-    update(True)
     checklist = g.hud.objectives
     assert checklist.expanded and "0/3" in checklist.title.node().get_text()
     g.messenger.send("tab")
     assert checklist.list.is_hidden() and not checklist.title.is_hidden()
     g.messenger.send("tab")
     assert not checklist.list.is_hidden()
-    assert tasks.active == "T2" and not r.ui.switches.is_hidden()
-    g.messenger.send("1")
-    update(False)
-    assert tasks.switches[0] and "TARGET" in r.ui.switch_labels[0].node().get_text()
-    assert "(1/3)" in checklist.rows["T2"][1].node().get_text()
-    g.messenger.send("escape")
-    assert tasks.active is None and g.state == "PLAYING"
     update(True)
-    for key in ("2", "3"):
-        g.messenger.send(key)
+    assert tasks.active == "T2" and not r.ui.board.root.is_hidden()
+    from systems.circuit import ARROWS
+    for i, route in enumerate(tasks.circuit.solution):
+        g.messenger.send(str(i+1))
+        for start, end in zip(route, route[1:]):
+            delta = (end[0]-start[0], end[1]-start[1])
+            g.messenger.send(next(k for k,v in ARROWS.items() if v==delta))
         update(False)
+        if i == 0:
+            assert tasks.switches[0] and "(1/3)" in checklist.rows["T2"][1].node().get_text()
+            g.messenger.send("escape")
+            assert tasks.active is None and g.state == "PLAYING"
+            update(True)
+            assert tasks.switches[0]
     assert "T2" in tasks.done and r.stage == 1
     assert "1/3" in checklist.title.node().get_text() and not checklist.rows["T2"][2].is_hidden()
 
@@ -600,8 +811,11 @@ def check_horror(g):
     assert r.noise.events[-1][1] == 14 and r.noise.events[-1].kind == "task"
     assert not tasks.saved.get("T1")
     for segment in range(1, 4):
-        for _ in range(12):
-            tasks.update(0.05, p, True)
+        tasks.update(.01, p, True)
+        for _ in range(130):
+            if tasks.target[0] <= tasks.needle <= tasks.target[1]:
+                break
+            tasks.update(.01, p, True)
         tasks.update(0, p, False)
         assert tasks.saved["T1"] == segment
         if segment == 1:
@@ -611,19 +825,18 @@ def check_horror(g):
 
     p.body.set_pos(*anchors["T3"])
     tasks.update(0.05, p, True, keys=("space",))
+    assert tasks.playback
+    tasks.update(tasks.playback, p, False)
+    tasks.update(.01,p,False,keys=(tasks.sequence[0]%3+1,))
     assert tasks.spark and r.noise.events[-1][1] == 12 and not tasks.saved.get("T3")
     p.body.set_pos(26, 7, 0)
     tasks.update(0.05, p, True)
     assert tasks.active is None
     p.body.set_pos(*anchors["T3"])
     tasks.update(0, p, False)
-    for splice in range(1, 4):
-        for _ in range(11):
-            tasks.update(0.05, p, True)
-        tasks.update(0.05, p, True, keys=("space",))
-        assert tasks.saved["T3"] == splice
-    assert tasks.unlocked and f.exit_panel.is_hidden() and len(tasks.done) == 3
-    print("PASS: switch controls, cancel, pressure and splice timing, 14m/12m failures, exit at 3/3")
+    solve_station(tasks,p,"T3")
+    assert tasks.unlocked and not f.exit_panel.is_hidden() and len(tasks.done) == 3
+    print("PASS: wiring, cancel, pressure and tree sequence, 14m/12m failures, exit at 3/3")
 
     assert f.room_at(gift.home[:2]) == "pantry"
     assert not f.collision.blocked(*gift.home, p.standing_eye, p.radius)
@@ -645,15 +858,15 @@ def check_horror(g):
     assert not checklist.rows["gift"][2].is_hidden()
     assert "Recovered" in checklist.rows["gift"][1].node().get_text()
     g.messenger.send("tab")
-    p.body.set_pos(8.45, 2, 0)
+    lure_guard(g)
     update(False)
     assert g.state == "ESCAPING"
-    r.escape.update(8.5)
+    r.escape.update(r.escape.DURATION)
     finish_yard(g)
     assert g.state == "VICTORY" and r.gift_recovered and r.grade() == "S+"
     assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT RECOVERED"
     g.messenger.send("r")
-    assert g.level == 2
+    assert g.level == 3
     g.play()
     assert checklist.expanded and "0/3" in checklist.title.node().get_text()
     assert checklist.rows["exit"][0].is_hidden() and checklist.rows["gift"][2].is_hidden()
@@ -739,12 +952,19 @@ def check_scare(g, enemy):
             assert g.menus.veil.get_color().w > 0.85
         if frame in (8, 30, 78, 102):
             g.graphics_engine.render_frame()
+    r.scare.update(1)
+    assert g.state=="JUMPSCARE" and r.scare.feed.hero==player.character.name
+    g.messenger.send("r")
+    assert g.state=="JUMPSCARE"
+    r.scare.update(5.4)
+    g.graphics_engine.render_frame()
+    r.scare.update(r.scare.DURATION-r.scare.elapsed)
     assert g.state == "GAME_OVER" and r.scare.enemy is None
     assert g.menus.incident.node().get_text() == player.character.get_incident_report(enemy.kind)
     assert r.scare.stage.get_parent().is_empty() and not r.scare.controls
     assert enemy.node.get_parent() == g.floor.root and g.camera.get_transform().is_identity()
     assert abs(g.camLens.get_hfov() - player.fov) < 0.001
-    print(f"PASS: {enemy.kind} 1.75s scare, fade, camera and lighting cleanup")
+    print(f"PASS: {enemy.kind} scare, surveillance, fade, camera and lighting cleanup")
 
 
 def check_characters(g):
@@ -763,7 +983,7 @@ def check_characters(g):
              ("modify_carry_penalty", .05)]
     before = g.render.find_all_matches("**/+Light").get_num_paths()
     shells = set()
-    menu.buttons[0]["command"]()
+    menu.home_buttons[0]["command"]()
     for index, cls in enumerate(CHARACTER_CLASSES):
         c = create_character(names[index])
         assert isinstance(c, cls) and issubclass(cls, PlayableCharacter)
@@ -837,7 +1057,7 @@ def check_characters(g):
     assert not selection.stage and not g.render.find("**/character-stage")
     assert g.render.find_all_matches("**/+Light").get_num_paths() == before
     for i in (1, 2, 3, 4, 0):
-        menu.buttons[0]["command"]()
+        menu.home_buttons[0]["command"]()
         selection.select(i)
         selection.start()
         assert load(g.settings_path)["selected_character"] == names[i]
@@ -851,6 +1071,8 @@ def check_characters(g):
         assert abs(r.tasks.pressure_zone[1] - (.746 if i == 1 else .73)) < 1e-6
         g.advance_intro(3)
         g.messenger.send("r")
+        assert g.state == "INTRO"
+        g.play()
         assert g.state == "PLAYING" and names[i].upper() in g.hud.objectives.badge.node().get_text()
         assert not g.render.find("**/character-stage")
         g.main_menu()
@@ -885,11 +1107,20 @@ def check_chase_and_polish(g, counts):
     assert p.shake == 0
     boss.footfall(p, r.audio)
     assert p.shake > 0
+    boss.state = "INVESTIGATE"
+    assert boss.movement_speed(.03) < 1
+    position = p.body.get_pos()
+    boss.footfall(p, r.audio)
+    p.footstep_camera(.035)
+    assert p.view.get_z() < p.eye and position == p.body.get_pos()
+    p.footstep_camera(.4)
+    assert not p.stomp and abs(p.view.get_z()-p.eye)<.001
+    boss.state = "CHASE"
     for enemy in r.enemies:
         assert enemy.node.find("contact-shadow") == enemy.shadow
 
     # Let the actual frame callback process pause, impact, escape and retry.
-    r.active.append(boss)
+    assert boss in r.active
     p.stamina = .20
     p.charge = .085
     p.body.set_pos(14, 5, 0)
@@ -907,7 +1138,7 @@ def check_chase_and_polish(g, counts):
     assert g.state == "PLAYING" and r.tasks.active is None
     g.messenger.send("escape")
     assert g.state == "PAUSED" and not g.menus.pages["PAUSED"].is_hidden()
-    assert {key[0] for key in r.audio.paused_loops} == {"ambience_drone"}
+    assert {key[0] for key in r.audio.paused_loops} == {"ambience_drone", "carol_1"}
     frozen = (r.elapsed, boss.clock, g.lighting.elapsed, p.charge, tuple(r.breath.age))
     for _ in range(3):
         g.task_mgr.step()
@@ -937,7 +1168,7 @@ def check_chase_and_polish(g, counts):
     for interrupt in ("retry", "menu", "complete"):
         r.tasks.done.update(a["id"] for a in r.tasks.anchors)
         r.tasks.unlock(r.tasks.exit)
-        p.body.set_pos(8.45, 2, 0)
+        lure_guard(g)
         r.update(.01, False)
         assert g.state == "ESCAPING" and r.finished and not r.breath.root.get_parent()
         assert not g.floor.exit_panel.is_hidden() and g.floor.exit_panel.get_parent() == r.escape.hinge
@@ -950,11 +1181,25 @@ def check_chase_and_polish(g, counts):
         assert r.escape.hinge.get_h() > 90 and not g.camera.get_transform().is_identity()
         assert r.tasks.exit[0] - 1.1 < g.camera.get_x(g.floor.root) < 9.5
         if interrupt == "complete":
-            r.escape.update(6.15)
+            for timestamp in (3.65, 7.4, 11, 15.8, 17.8, 20.4, 24.6):
+                r.escape.update(timestamp-r.escape.elapsed)
+                g.graphicsEngine.render_frame()
+                if timestamp == 15.8:
+                    assert not boss.node.is_hidden() and boss.node.get_z() < 0
+                    assert all(abs(lid.get_p()) > 90 for lid, _ in g.yard.lids)
+                if timestamp > 18:
+                    assert dist(boss.node.get_pos(), (-27,7,0)) < .01
+            g.messenger.send("space")
+            assert g.state=="ESCAPING"
+            r.escape.update(1)
+            assert not r.escape.stage
+            assert all(lid.get_p() == 0 for lid, _ in g.yard.lids)
             finish_yard(g)
             assert g.state == "VICTORY" and not r.audio.loop_keys
             assert g.menus.stats[1].node().get_text() == f"{p.character.name} / {p.character.role}"
-            assert g.menus.stats[2].node().get_text() == "3 / 3"
+            assert set(g.completed_stats) == {1, 2}
+            count = sum(len(stage.tasks.anchors) for stage in (g.indoor,g.outdoor,g.underground))
+            assert g.menus.stats[2].node().get_text() == f"{count} / {count}"
             assert g.menus.gift_bonus.node().get_text() == "CURSED GIFT LEFT BEHIND"
         if interrupt == "menu":
             g.main_menu()
@@ -962,16 +1207,19 @@ def check_chase_and_polish(g, counts):
             g.play()
         else:
             g.messenger.send("r")
+            if interrupt == "retry":
+                assert g.state == "ESCAPING"
+                g.play()
         assert g.state == "PLAYING"
         if interrupt == "complete":
-            assert g.level == 2
+            assert g.level == 3
             g.play()
         assert counts() == baseline and not r.escape.stage and not r.breath.root.get_parent()
         assert g.floor.exit_panel.get_parent() == g.floor.root and not g.floor.exit_panel.is_hidden()
         assert dist(g.floor.exit_panel.get_pos(g.floor.root).xy, r.tasks.exit) < 1e-5
         assert g.camera.get_transform().is_identity() and r.light.get_color() == r.color
         assert p.stamina == p.charge == 1 and not r.hitstop and not r.punch
-        assert {key[0] for key in r.audio.loop_keys} == {"ambience_drone"}
+        assert {key[0] for key in r.audio.loop_keys} == {"ambience_drone", "carol_1"}
     print("PASS: measured Yob ramp and play rate, chase posture, battery, paused clocks/audio, "
           "40ms hitstop and escape completion/interruption with stable node counts")
 
@@ -1005,9 +1253,36 @@ def check_arrival_and_skills(g, counts):
             assert g.arrival.guest.get_parent() == yard.root
             if key:
                 g.messenger.send(key)
+                if key=="escape":
+                    assert g.state=="PAUSED"
+                    g.messenger.send("r")
+                    assert g.state=="PAUSED"
+                    g.resume()
+                assert g.state=="INTRO"
+                g.play()
             else:
-                for t in (1.3, 5, 6.65, 9, 12.2):
-                    g.advance_intro(t - g.arrival.elapsed)
+                memory = g.arrival.memory
+                assert len(set((friend.name,*memory.friends))) == 5
+                g.advance_intro(4.38)
+                assert not g.arrival.find.is_hidden() and not memory.playback.active
+                g.advance_intro(14)
+                assert memory.playback.active and memory.waiting and not memory.solved
+                g.messenger.send(str(memory.sequence[0]%3+1))
+                assert memory.error and not memory.pressed
+                for k in memory.sequence:
+                    g.messenger.send(str(k))
+                assert r.tasks.steps("T3") == 1
+                g.advance_intro(10)
+                assert memory.waiting and memory.solved == 1
+                g.messenger.send("q")
+                assert memory.solved == 2 and r.ornaments.held
+                g.advance_intro(g.arrival.FLASH+21.7-g.arrival.elapsed)
+                assert abs(g.camera.get_r(g.render)) > 50
+                assert g.camera.get_z(g.render) < .3
+                assert any(key[0] == "tape_hiss" for key in r.audio.loop_keys)
+                for t in (5, 6.65, 9, 12.2):
+                    g.advance_intro(t + g.arrival.PORCH - 3.8 - g.arrival.elapsed)
+                    assert memory.playback.quad.get_shader() == memory.playback.original
                     assert r.elapsed == 0 and p.hp == 2 and all(e.clock == 0 for e in r.enemies)
                     assert g.state == "INTRO"
                     if t == 5:
@@ -1019,7 +1294,7 @@ def check_arrival_and_skills(g, counts):
             assert g.state == "PLAYING" and not g.arrival.stage and not yard.root.get_parent()
             assert counts() == baseline and g.camera.get_transform().is_identity()
             assert abs(g.camLens.get_hfov() - p.fov) < .001 and p.flashlight_on
-            assert r.yob.node.is_hidden() and house.exit_panel.get_parent() == house.root
+            assert not r.yob.node.is_hidden() and house.exit_panel.get_parent() == house.root
         cookie = r.active[0]
         if friend.name == "Paul":
             p.charge = .1
@@ -1027,7 +1302,7 @@ def check_arrival_and_skills(g, counts):
             assert not p.cooldown and p.toast == "NO BATTERY"
             p.charge = 1
             g.toggle_flashlight()
-            cookie.node.set_pos_hpr(14, 8, 0, 180, 0, 0)
+            cookie.node.set_pos_hpr(14, 7, 0, 180, 0, 0)
         elif friend.name == "Seth":
             g.messenger.send("v")
             assert r.sabotage.armed and not r.sabotage.held
@@ -1076,7 +1351,7 @@ def check_arrival_and_skills(g, counts):
         assert all(not node.get_parent() for node in g.details.prints.values())
     assert len(reports) == 10
     CHARACTER_CLASSES[0]().apply_to_player(p)
-    print("PASS: enclosed yard, 4 arrival beats, both skips, 5 abilities, cooldown pause/reset, posters and reports")
+    print("PASS: enclosed yard, 4 arrival beats, mandatory cutscenes, 5 abilities, cooldown pause/reset, posters and reports")
 
 
 def check_snow(g, grid):
@@ -1116,6 +1391,21 @@ def check_snow(g, grid):
     for _ in range(9):
         boss.update(.05,p,None,[],r.audio)
     assert boss.state == "CHASE"
+    # Hold a fixed gap to test the warning, rush, and loss of sight independently of routing.
+    for _ in range(50):
+        aim(point, 7)
+        boss.update(.05, p, None, [], r.audio)
+        if boss.rush_timer > 0:
+            break
+    assert boss.rush_timer > boss.RUSH and boss.movement_speed(0) < p.SPRINT_SPEED
+    for _ in range(10):
+        aim(point, 7)
+        boss.update(.05, p, None, [], r.audio)
+    assert boss.movement_speed(0) > p.SPRINT_SPEED
+    aim(point, 7)
+    boss.node.set_h(boss.node.get_h() + 180)
+    boss.update(.05, p, None, [], r.audio)
+    assert boss.state == "SEARCH" and boss.rush_timer == 0
     boss.reset()
     hole = (-10,-1)
     def press():
@@ -1140,7 +1430,10 @@ def check_snow(g, grid):
     p.cover(f.hiding)
     assert not p.is_hidden
     g.toggle_flashlight()
+    aim(hole, 8)
+    boss.state = "CHASE"
     dive()
+    assert boss.inspection == hole
     g.toggle_pause()
     assert g.dive.mask.is_hidden()
     g.resume()
@@ -1150,7 +1443,15 @@ def check_snow(g, grid):
     g.dive.update(.7)
     assert not g.dive.phase and p.flashlight_on and g.dive.mask.is_hidden()
     assert dist(p.body.get_pos().xy,hole)>2 and g.camera.get_transform().is_identity()
+    # Reusing the very same pile must not carry over a previous sighting.
+    boss.node.set_h(boss.node.get_h() + 180)
     dive()
+    assert boss.inspection is None
+    for state in ("CHASE", "SEARCH", "INVESTIGATE", "PATROL"):
+        aim(hole, .5)
+        boss.state = state
+        assert not boss.update(.02, p, hole, [], r.audio)
+        assert not boss.visible and not boss.witnessed and boss.state != "CHASE"
     for d in (15,8,4):
         aim(hole,d)
         assert not boss.sees(hole,p.eye,False,True)
@@ -1160,8 +1461,11 @@ def check_snow(g, grid):
     scout.node.set_pos(-12,-1,0)
     scout.node.look_at(*hole,0)
     assert not scout.sees(hole,p.eye,False,True)
+    press()
+    g.dive.update(.7)
     aim(hole,8)
-    boss.state = "CHASE"
+    boss.state = "PATROL"
+    dive()
     boss.update(.02,p,hole,[],r.audio)
     assert boss.state == "INVESTIGATE" and boss.inspection == boss.target == hole
     assert boss.path and not boss.visible
@@ -1172,7 +1476,7 @@ def check_snow(g, grid):
     assert not boss.suspicion and not boss.inspection and boss.target == boss.route[1]
     assert g.hud.frost.is_hidden() and not p.is_hidden and not p.pocket
     assert not g.dive.phase and g.dive.mask.is_hidden()
-    print("PASS: 14 snow pockets, ranges, chase retention, warning, inspection, flush and retry")
+    print("PASS: 14 snow pockets, rush, unseen re-entry, witnessed dives and retry")
 
 
 def spec_points(spec):
@@ -1192,7 +1496,18 @@ def audit_campaign(g):
         g.play(level=level)
         r, p, f = g.round, g.player, g.floor
         spec = f.spec
+        for leaf in f.doors:
+            leaf.reset()
         grid = Routes(f.collision, tuple(p.body.get_pos().xy), 1.75, p.radius)
+        guide = g.ledger.guide
+        g.messenger.send("b")
+        assert guide.goal[:2] in [(a["x"], a["y"]) for a in r.tasks.anchors]
+        guide.update(.1)
+        assert not guide.beacon.is_hidden()
+        g.messenger.send("n")
+        assert guide.goal in g.ledger.missing()
+        g.messenger.send("n")
+        assert guide.beacon.is_hidden()
         if level == 1:
             assert len(spec["props"]) == 19 and len(spec["hide_zones"]) == 5
             assert len(spec["rooms"]) == 9 and len(f.tiles) == 72
@@ -1206,6 +1521,12 @@ def audit_campaign(g):
             g.messenger.send("escape" if i % 2 else "e")
             g.messenger.send("e-up")
             assert g.state == "PLAYING" and not g.ledger.opened
+            assert pos in g.ledger.found
+        if level == 1:
+            assert guide.rescue(r.yob) and r.yob.stun and not guide.rescue(r.yob)
+            g.enter_yard()
+            assert len(g.ledger.found) == 3 and g.ledger.spent
+            g.play()
         if level == 2:
             for entry in [spec["yob_spawn"], *spec["gingerbread_spawns"],
                           *spec["patrol_waypoints"], *spec["task_anchors"]]:
@@ -1220,7 +1541,7 @@ def audit_campaign(g):
             check_snow(g,grid)
             print("PASS: five ledger pages, outdoor flood fill",len(grid.links),"samples, four shelters")
             r.finish(r.yob)
-            r.scare.update(2)
+            r.scare.update(r.scare.DURATION)
             assert g.state == "GAME_OVER"
             g.messenger.send("r")
             assert g.level == 2 and not r.tasks.done and not g.house.root.get_parent()
@@ -1262,8 +1583,144 @@ def audit_campaign(g):
         g.play()
         g.round.finish(None)
         g.messenger.send(key)
-        finish_yard(g, key)
-    print("PASS: outdoor death/retry, whiteout recovery, both skips, 60 dust and 120 snow")
+        assert g.state=="ESCAPING"
+        g.round.escape.update(g.round.escape.DURATION)
+        finish_yard(g)
+    print("PASS: outdoor death/retry, whiteout recovery, mandatory cutscenes, 60 dust and 120 snow")
+    check_cellar(g)
+    check_counterplay(g)
+
+
+def check_counterplay(g):
+    for level in (1,3):
+        g.play(level=level)
+        p,t = g.player,g.round.tasks
+        anchor = next(a for a in t.anchors if a["id"]=="T3")
+        p.body.set_pos(anchor["x"],anchor["y"],0)
+        t.done.update(("T1","T2"))
+        t.melody = [2,2,1,3,3]
+        t.update(.01,p,True)
+        for n in range(3,6):
+            shown = []
+            previous = None
+            while t.playback>.18:
+                t.update(.033,p,False)
+                if t.lit and previous!=t.lit:
+                    shown.append(t.lit)
+                previous = t.lit
+            assert shown==t.melody[:n]
+            # Start on the last flash, at the transition, or afterwards.
+            t.update((.01,t.playback,t.playback+.02)[n-3],p,False,keys=shown[:1])
+            assert t.played == 1
+            for k in shown[1:]:
+                t.update(.1,p,False,keys=[k])
+            assert t.steps("T3")==n-2
+        assert t.unlocked
+    print("PASS: both signal puzzles, repeated notes and last-flash responses")
+    g.play(level=3)
+    r = g.round
+    for item in r.ornaments.items:
+        pos = item.get_pos()
+        assert not g.floor.collision.blocked(*pos.xy,0,1.7,p.radius)
+        p.body.set_pos(*pos.xy,0)
+        assert r.ornaments.nearby(p) == item
+    for x,y,z in g.floor.spec["wire_kits"]:
+        assert not g.floor.collision.blocked(x,y,0,1.7,p.radius)
+    p.body.set_pos_hpr(0,5,0,0,0,0)
+    r.yob.node.set_pos_hpr(0,8,0,180,0,0)
+    r.ornaments.held = 1
+    r.update(.05,False)
+    assert r.audio.pressure>0 and any(k[0]=="heartbeat" for k in r.audio.loop_keys)
+    g.messenger.send("q")
+    for _ in range(24):
+        r.update(.02,False)
+        if r.yob.stun:
+            break
+    assert r.yob.stun>1.9 and r.yob.shocked
+    for _ in range(36):
+        r.update(.05,False)
+    assert r.audio.pressure==0 and not any(k[0]=="heartbeat" for k in r.audio.loop_keys)
+    g.play(level=3)
+    # Throw through the west baffle. The glass should break on the wall.
+    p.body.set_pos_hpr(-2.5,8,0,90,0,0)
+    r.yob.node.set_pos(-5.5,8,0)
+    r.ornaments.held = 1
+    g.messenger.send("q")
+    r.ornaments.update(.6,r.active)
+    assert not r.yob.stun and r.noise.events[-1].kind=="ornament"
+    assert r.ornaments.bursts[0][0].x > -4
+    print("PASS: accessible cellar supplies, danger audio, direct stun and wall occlusion")
+
+
+def check_cellar(g):
+    g.play(level=3)
+    r,p = g.round,g.player
+    visual = r.yob.visual
+    for state in ("walk","chase","idle"):
+        visual.update(.1,state,2,1,3,2,immediate=True)
+        for _ in range(4):
+            g.taskMgr.step()
+            ground = min(joint.get_z(r.yob.node)-sole for joint,sole in visual.soles)
+            assert -.01 <= ground <= .045, ground
+    valve = g.floor.valves[0]
+    p.body.set_pos(0,14,0)
+    valve.update(g,4.5,False)
+    assert p.stamina == 1
+    valve.update(g,4.5,True)
+    assert not p.stamina and p.exhausted
+    r.yob.node.set_pos(0,14,0)
+    valve.update(g,4.6,True)
+    assert r.yob.stun == 2.4
+    r.finish(r.yob)
+    r.scare.update(.46)
+    g.graphicsEngine.render_frame()
+    g.messenger.send("r")
+    assert g.state=="JUMPSCARE"
+    r.scare.update(r.scare.DURATION)
+    assert g.state=="GAME_OVER"
+    g.messenger.send("r")
+    assert g.level==3 and not r.tasks.done and p.stamina==1 and not r.yob.stun
+    assert r.yob.node.get_parent()==g.cellar.root
+    assert valve.mode == 0 and valve.steam.is_hidden()
+    print("PASS: cellar steam, Dark Santa stun, scare and checkpoint retry")
+
+
+def check_title_input(g):
+    from unittest.mock import Mock, patch
+
+    m = g.menus
+    assert m.tape.quad is not None and not m.tape.grain.is_hidden()
+    m.enter(m.home_buttons[0], None)
+    g.messenger.send("arrow_down")
+    m.update(.3)
+    assert abs(m.ribbon.get_z() - m.icons[m.home_buttons[1]].get_z()) < .005
+    g.messenger.send("enter")
+    assert m.current == "HELP"
+    assert m.tape.quad is None and m.tape.grain.is_hidden()
+    g.messenger.send("escape")
+    g.messenger.send("w")
+    g.messenger.send("enter")
+    assert m.current == "SELECT" and g.selection.stage
+    level = g.selection.level
+    g.messenger.send("l")
+    assert g.selection.level != level
+    g.messenger.send("l")
+    assert g.selection.level == 3
+    g.messenger.send("l")
+    g.messenger.send("escape")
+    assert m.current == "MENU" and not g.selection.stage
+    mouse = Mock()
+    mouse.has_mouse.return_value = True
+    mouse.get_mouse.return_value = (.18, 0)
+    with patch.object(g, "interactive", True), patch.object(g, "mouseWatcherNode", mouse):
+        for i in range(1, 16):
+            g.winter.update(g.menu_time + i*.05)
+        assert g.winter.alerted and g.winter.pan > .1
+        mouse.get_mouse.return_value = (-.8, .5)
+        for i in range(16, 45):
+            g.winter.update(g.menu_time + i*.05)
+        assert not g.winter.alerted and g.winter.pan < 0
+    print("PASS: title navigation, level toggle, doorway reaction and recovery")
 
 
 def verify(g):
@@ -1316,15 +1773,16 @@ def verify(g):
     assert g.state == "MENU"
     assert not g.winter.root.is_hidden() and f.root.is_hidden()
     assert all(font for font in g.menus.fonts)
+    check_title_input(g)
     assert all(module in f.models for module in ("floor", "wall", "doorway", "table"))
-    g.menus.buttons[1]["command"]()
+    g.menus.home_buttons[1]["command"]()
     assert not g.menus.pages["HELP"].is_hidden()
     g.messenger.send("escape")
     assert g.menus.pages["HELP"].is_hidden() and not g.menus.pages["MENU"].is_hidden()
-    g.menus.enter(g.menus.buttons[0], None)
+    g.menus.enter(g.menus.home_buttons[0], None)
     g.menus.update(0.1)
-    assert g.menus.hover[g.menus.buttons[0]][1] > 0.5
-    g.menus.leave(g.menus.buttons[0], None)
+    assert g.menus.hover[g.menus.home_buttons[0]][1] > 0.5
+    g.menus.leave(g.menus.home_buttons[0], None)
     g.settings_page()
     assert not g.menus.pages["SETTINGS"].is_hidden()
     g.menus.toggle("fullscreen")
@@ -1362,15 +1820,25 @@ def verify(g):
     assert g.menus.pages["SETTINGS"].is_hidden()
     check_characters(g)
     check_arrival_and_skills(g, counts)
-    g.menus.buttons[0]["command"]()
+    g.menus.home_buttons[0]["command"]()
     g.selection.start()
     assert g.winter.root.is_hidden() and f.root.is_hidden() and g.yard.root.get_parent()
     assert g.render.find("**/winter-title").is_empty()
     assert g.winter.snow.is_hidden() and all(flame.is_hidden() for flame in g.winter.flames)
     print("PASS: title, help, settings persistence, menu scene hidden on Play")
-    g.advance_intro(12.4)
-    assert g.state == "INTRO" and not f.root.is_hidden() and not g.yard.root.get_parent()
-    g.advance_intro(0.1)
+    g.advance_intro(4)
+    g.messenger.send("space")
+    g.play(arrival=True)
+    g.advance_intro(g.arrival.FLASH+8.65)
+    assert g.state == "INTRO" and g.arrival.memory.waiting
+    tape = g.arrival.memory.playback
+    assert tape.quad.get_shader() == tape.shader
+    g.graphicsEngine.render_frame()
+    g.messenger.send("space")
+    assert g.state=="INTRO" and tape.quad.get_shader()==tape.shader
+    g.play()
+    assert tape.quad.get_shader() == tape.original
+    assert not any(key[0]=="tape_hiss" for key in r.audio.loop_keys)
     assert g.state == "PLAYING"
     g.toggle_pause()
     g.taskMgr.step()
@@ -1424,7 +1892,7 @@ def verify(g):
         assert g.render.has_light(spot) == on and p.flashlight_on == on
         assert g.lighting.dust.is_hidden() != on
     assert not clear_view(f.collision.bounds, (15, 5, 0.75), (17, 5, 1.65))
-    assert clear_view(f.collision.bounds, (15, 6, 0.75), (17, 6, 1.65))
+    assert not clear_view(f.collision.bounds, (15, 6, 0.75), (17, 6, 1.65))
     assert not clear_view(f.collision.bounds, (4, 14.75, 0.75), (4, 14.75, 1.65))
     print("PASS: one shadow caster, F, wall/door & table LOS")
     check_horror(g)
@@ -1435,7 +1903,7 @@ def verify(g):
     g.play()
     g.advance_intro(3)
     assert counts() == baseline
-    assert len(r.active) == 1 and r.yob.node.is_hidden()
+    assert len(r.active) == 2 and not r.yob.node.is_hidden()
     cookie = r.active[0]
     assert [
         cookie.sight_range(a, b) for a, b in [(True, False), (False, False), (False, True)]
@@ -1482,21 +1950,12 @@ def verify(g):
             [(a["id"], a["x"], a["y"]) for a in r.tasks.anchors], 1
         ):
             p.body.set_pos(x, y, 0)
-            r.tasks.update(0.05, p, False)
-            if task == "T2":
-                r.tasks.update(0.05, p, True, keys=(1, 2, 3))
-            else:
-                for _ in range(3):
-                    for _ in range(11):
-                        r.tasks.update(0.05, p, True)
-                    r.tasks.update(0.05, p, True, keys=("space",) if task == "T3" else ())
-                    if task == "T1":
-                        r.tasks.update(0, p, False)
+            solve_station(r.tasks, p, task)
             r.update(0.05, False)
             assert r.stage == index and len(r.active) == min(3, index + 1)
             if index == 1:
                 assert dist(r.yob.node.get_pos().xy, (x, y)) >= 8
-        assert r.tasks.unlocked and f.exit_panel.is_hidden()
+        assert r.tasks.unlocked and not f.exit_panel.is_hidden()
         if cycle == 0:
             p.body.set_pos(14, 5, 0)
             # Keep enemy progress independent of render speed during the benchmark.
@@ -1529,10 +1988,10 @@ def verify(g):
             assert r.finished
             check_scare(g, r.yob)
         else:
-            p.body.set_pos(8.45, 2, 0)
+            lure_guard(g)
             r.update(0.01, False)
             assert r.finished and g.state == "ESCAPING"
-            r.escape.update(8.5)
+            r.escape.update(r.escape.DURATION)
             finish_yard(g)
         assert g.state == ("GAME_OVER" if cycle % 2 else "VICTORY")
         g.lighting.toggle_flashlight()
@@ -1543,7 +2002,7 @@ def verify(g):
             assert g.state == "MENU"
             g.play()
         g.advance_intro(3)
-        assert not r.finished and len(r.active) == 1 and not r.tasks.saved and not r.tasks.unlocked
+        assert not r.finished and len(r.active) == 2 and not r.tasks.saved and not r.tasks.unlocked
         assert counts() == baseline, (baseline, counts())
         assert g.render.has_light(spot)
     print(
@@ -1554,8 +2013,10 @@ def verify(g):
 
 
 if __name__ == "__main__":
+    check_report_and_settings()
     check_vectors()
     check_assets()
+    check_wiring_shortcuts()
     load_prc_file_data("verify", "audio-library-name null\nsync-video false")
     temp = TemporaryDirectory()
     from unittest.mock import patch

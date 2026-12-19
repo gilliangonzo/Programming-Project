@@ -1,13 +1,26 @@
 """The title scene is built once and hidden as a unit during a run."""
 
-from math import cos, sin, tau
+from math import cos, exp, sin, tau
 from random import Random
 
 import numpy as np
 from panda3d.core import (
-    AmbientLight, BitMask32, CardMaker, ColorBlendAttrib, Fog, Geom, GeomNode,
-    GeomPoints, GeomVertexData, GeomVertexFormat, GeomVertexWriter, PointLight,
-    Shader, TransparencyAttrib,
+    AmbientLight,
+    BitMask32,
+    CardMaker,
+    ColorBlendAttrib,
+    Fog,
+    Geom,
+    GeomNode,
+    GeomPoints,
+    GeomVertexData,
+    GeomVertexFormat,
+    GeomVertexWriter,
+    Point2,
+    Point3,
+    PointLight,
+    Shader,
+    TransparencyAttrib,
 )
 
 from graphics.geometry import box_mesh, oval, rod, surface, turn
@@ -50,8 +63,10 @@ class ChristmasRoom:
             if i % 4 == 0:
                 oval(self.static, (x, 2.65, z - 0.08), (0.054,) * 3, self.wine if i % 8 else self.gold)
         self.static.flatten_strong()
+        self.watcher = None
         if game.round.yob.visual:
             watcher = self.root.attach_new_node("doorway silhouette")
+            self.watcher = watcher
             watcher.set_pos_hpr(0.96, 3.58, 0, 175, 0, 0)
             watcher.set_color_scale(0.07, 0.085, 0.11, 1)
             game.round.yob.visual.alignment.instance_to(watcher)
@@ -187,6 +202,8 @@ void main() { gl_FragColor = vec4(0.74, 0.79, 0.92, opacity); }
         return path
 
     def show(self):
+        self.pan = self.lift = self.stare = self.last_time = 0
+        self.alerted = False
         self.game.floor.root.hide()
         self.root.reparent_to(self.game.render)
         self.root.show()
@@ -200,11 +217,37 @@ void main() { gl_FragColor = vec4(0.74, 0.79, 0.92, opacity); }
         self.game.floor.root.show()
 
     def update(self, t):
+        g = self.game
+        dt = min(.1, max(0, t - self.last_time))
+        self.last_time = t
+        x = y = 0
+        tracking = g.menus.current == "MENU" and g.interactive and g.mouseWatcherNode.has_mouse()
+        if tracking:
+            x, y = g.mouseWatcherNode.get_mouse()
+        ease = 1 - exp(-5*dt)
+        self.pan += (x - self.pan)*ease
+        self.lift += (y - self.lift)*ease
         phase = tau * t * 0.1
-        self.game.camera.set_pos_hpr(self.game.render, 0.06 * sin(phase), -4.6, 1.77 + 0.022 * cos(phase),
-                                     1.1 * sin(phase), -3 + 0.25 * cos(phase), 0)
+        g.camera.set_pos_hpr(g.render, .06*sin(phase) + .26*self.pan, -4.6,
+                             1.77 + .022*cos(phase) + .13*self.lift,
+                             1.1*sin(phase) + 1.4*self.pan, -3 + .25*cos(phase) - .65*self.lift, 0)
+        if self.watcher:
+            # Project the doorway so the secret works at different aspect ratios.
+            spot = Point2()
+            point = g.cam.get_relative_point(self.root, Point3(.96, 3.58, 1.36))
+            looking = (tracking and g.camLens.project(point, spot)
+                       and abs(x - spot.x) < .10 and abs(y - spot.y) < .16*g.get_aspect_ratio())
+            self.stare += (float(looking) - self.stare)*(1 - exp(-2.4*dt))
+            if self.stare > .68 and not self.alerted:
+                g.round.audio.play("yob_growl", pitch=.72, volume=.45)
+                self.alerted = True
+            elif self.stare < .06:
+                self.alerted = False
+            self.watcher.set_y(3.58 - .93*self.stare)
+            self.watcher.set_hpr(175 - 12*self.pan, -5*self.stare, 8*self.stare)
+            self.watcher.set_color_scale(.07 + .66*self.stare, .085, .11, 1)
         self.snow.set_shader_input("time", float(t))
-        shimmer = 1 + 0.08 * sin(9 * t) + 0.037 * sin(25 * t)
+        shimmer = (1 + .08*sin(9*t) + .037*sin(25*t)) * (1 - .85*self.stare)
         self.warm.set_color((3.2 * shimmer, 1.12 * shimmer, 0.25 * shimmer, 1))
         for i, flame in enumerate(self.flames):
             flame.set_sz(0.93 + 0.16 * sin(13 * t + i) + 0.11 * sin(26 * t + 3 * i))
