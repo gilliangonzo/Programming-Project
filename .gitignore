@@ -229,3 +229,7 @@ __pycache__/
 .DS_Store
 *.blend
 *.blend1
+
+/assets/audio/_synth/
+/assets/audio/_cache/
+/user_settings.json

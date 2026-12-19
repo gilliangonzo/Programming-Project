@@ -1,0 +1,21 @@
+GINGERBREAD HOUSE     |     Windows x64 playtest
+
+Extract the whole ZIP to a folder you can write to. Open Gingerbread House.exe.
+Keep the _internal folder beside the EXE. No separate Python installation is needed.
+Use a keyboard and mouse. This horror game contains sudden sounds and flashing imagery.
+
+WASD   Move                  Shift   Sprint         Ctrl   Crouch / slide
+E      Interact              F       Flashlight     Q      Throw ornament
+B      Track next task       Tab     Objectives     Esc    Pause / cancel
+R      Retry                 V       Ability        Space  Vault / winch
+
+Walk into doors to push them. Tap E to slam an open door behind you.
+When the third task is complete, return to the foyer. Press Q to throw an
+ornament across the room. Wait for Santa to move, then sprint to the front
+door. If you miss, B guides you to a replacement ornament.
+
+Use the in-game Help screen for more controls. Lower graphics quality in
+Settings if the game runs slowly.
+
+Settings and logs are stored in %LOCALAPPDATA%\Gingerbread House.
+If reporting a problem, include your level, what happened and your graphics settings.
