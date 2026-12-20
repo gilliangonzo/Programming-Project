@@ -1,0 +1,47 @@
+# Dark Santa — first-pass handoff
+
+Files
+- `dark_santa_modular.glb` — original Yob armature + normal Santa (`Yob_*`) + dark modular parts.
+- `../source/dark_santa/the_yob_dark_santa.blend` — Blender project (original `the_yob.glb` / `the_yob.blend` untouched).
+- `prev_*.png` — Workbench previews (bind pose, untextured body).
+
+Modular objects (all skinned to the ORIGINAL armature, no bones added/renamed)
+| Object | Bone weight |
+|---|---|
+| Mask, Eyes, Horn_L, Horn_R | head |
+| Mantle | copied from nearest body verts (neck/chest/clavicles) |
+| Chain, Bell | chest (Bell origin = hanging loop, tilted 30° at rest) |
+| Beard_Clumps | beard |
+
+Game logic: normal Santa = show `Yob_*`; dark Santa = also show the parts above and hide `Yob_Eyes`, `Yob_Glasses`, `Yob_Lenses`.
+
+Verified in the exported GLB: node names above, 5 animations (idle, walk, chase, stun, attack), same skeleton, Y-up glTF export like the original.
+
+Triangles: dark parts 23.5k; whole file 44.3k (normal + dark both visible; hero dark view is lower once the Yob_* face parts are hidden).
+
+Update 2 (refinement)
+- Mask removed. `Eyes` are now small ember emissives behind the original spectacle rims (hide `Yob_Eyes`/`Yob_Lenses` in dark mode).
+- Horns rebuilt: smaller, matched, 26 growth rings, ivory -> stained -> charcoal tips via 4 materials, roots buried in the hat.
+- Added `Mantle_Trim` (aged shearling rim), mantle scorch/deep-fold colour zones, beard clumps tinted white -> grime -> burnt, tarnished brass glasses.
+- Triangles now: dark parts ~19.9k, hero view ~39.1k.
+- Previews are EEVEE renders with real textures.
+
+Update 3 (textures)
+- Two 2048x2048 sets in `textures/` (basecolor, ORM = G roughness / B metal, normal; head set also emissive):
+  - `DS_Head_*`: Horn_L/R (rings, striations, cracks, root grime, charcoal tips), Beard_Clumps (strands, grime->burnt tips), Eyes (ember iris, slit pupil, emissive).
+  - `DS_Outfit_*`: Mantle (wool twill/nap, deep folds, stitched seam, scorched hem), Mantle_Trim (aged shearling), Chain + Bell (tarnished brass, scratches, verdigris, groove band).
+- Generated procedurally (numpy) straight into the UV layouts, not Cycles bakes. UVs assigned in code; Horn_L/R share one UV region (identical mapping), Bell UV is mirror-symmetric.
+- GLB embeds JPEG q90 (8.6 MB) with tangents like the original; PNG masters are in `textures/`.
+- Eyes/Yob_Eyes: hide `Yob_Eyes` + `Yob_Lenses` for dark mode.
+
+NOT done yet (honest list; items about the mask and flat colours are obsolete)
+- LOD1 exists (`dark_santa_modular_lod1.glb`, 18.4k tris, dark parts only, object names suffixed `_LOD1`, same armature/5 clips/textures); its bell placement fix was not re-rendered, and the LOD was only visually checked in the bind pose and one attack frame.
+- Bell crack: painted (soot, hairline cracks, chipped edge) on the front/+Y side; the bell UV is mirrored so the back also shows it, but it is hidden against the belly.
+- Horn growth shape key / overlapping growth sections not built; horns are 25% larger than ideal and pass through the hat (root buried inside hat).
+- Hands, boots, coat folds, scorched/frayed fabric not touched; beard clumps read as claws and need color/shape work.
+- Not committed/pushed: git is not installed on PATH and `gh` is not logged in.
+
+## QA (animations)
+- Rendered idle/walk/chase/stun/attack with dark parts (qa_*.png). Horns, eyes, beard clumps follow the head with no detachment; attack lunge reads fine from the front.
+- Fixed: Mantle/Mantle_Trim were weighted to head/hat, creating a tall spike behind the head in chase. Now weighted to neck/chest/clavicles only.
+- Not checked: exact clipping numbers (chain/bell vs belly in deep hunch), Panda3D runtime.
