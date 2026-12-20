@@ -45,3 +45,11 @@ NOT done yet (honest list; items about the mask and flat colours are obsolete)
 - Rendered idle/walk/chase/stun/attack with dark parts (qa_*.png). Horns, eyes, beard clumps follow the head with no detachment; attack lunge reads fine from the front.
 - Fixed: Mantle/Mantle_Trim were weighted to head/hat, creating a tall spike behind the head in chase. Now weighted to neck/chest/clavicles only.
 - Not checked: exact clipping numbers (chain/bell vs belly in deep hunch), Panda3D runtime.
+
+## Scary pass (2026-12-20)
+- Eyes: emission strength 2.5 -> 6 (glowing slit eyes read much stronger).
+- Horns shrunk 20% about their root (both full and LOD1) - they were oversized.
+- Blood staining painted into the outfit atlas (mantle, trim) and the head atlas (beard clumps, light scorch on horns); wet = lower roughness in ORM.
+- Both GLBs re-exported: dark_santa_modular.glb (18,382 tris, default, objects suffixed _LOD1) and dark_santa_modular_full.glb (40,757 tris). All 5 clips kept.
+- Previews: prev_scary_head.png, prev_scary_body.png (18k version, bind pose).
+- Still NOT done: Panda3D runtime test, horn/hat clipping fully fixed, hands/boots/coat folds untouched.
