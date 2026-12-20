@@ -53,3 +53,7 @@ NOT done yet (honest list; items about the mask and flat colours are obsolete)
 - Both GLBs re-exported: dark_santa_modular.glb (18,382 tris, default, objects suffixed _LOD1) and dark_santa_modular_full.glb (40,757 tris). All 5 clips kept.
 - Previews: prev_scary_head.png, prev_scary_body.png (18k version, bind pose).
 - Still NOT done: Panda3D runtime test, horn/hat clipping fully fixed, hands/boots/coat folds untouched.
+## Purple pass (2026-12-20)
+- Red wool (coat, hat, boots' trousers, cape) hue-shifted to deep purple. Skin, beard, fur trim, brass and leather untouched; eyes stay ember orange.
+- New textures: textures/Yob_body_basecolor_purple.png, textures/Yob_head_basecolor_purple.png (hue-shifted copies of the originals; originals untouched), DS_Outfit_basecolor.png recoloured in place.
+- Both GLBs re-exported (18,382 / 40,757 tris, 5 clips). Previews: prev_purple_head.png, prev_purple_body.png.
