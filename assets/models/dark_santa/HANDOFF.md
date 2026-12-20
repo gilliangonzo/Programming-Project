@@ -1,7 +1,7 @@
-# Dark Santa — first-pass handoff
+﻿# Dark Santa — first-pass handoff
 
 Files
-- `dark_santa_modular.glb` — original Yob armature + normal Santa (`Yob_*`) + dark modular parts.
+- `dark_santa_modular.glb` — DEFAULT: the 18.4k-tri version (former LOD1; object names end in `_LOD1`). `dark_santa_modular_full.glb` — the 40.7k-tri full-detail version (original Yob armature + normal Santa + dark parts).
 - `../source/dark_santa/the_yob_dark_santa.blend` — Blender project (original `the_yob.glb` / `the_yob.blend` untouched).
 - `prev_*.png` — Workbench previews (bind pose, untextured body).
 
