@@ -5,6 +5,22 @@ Run the source game with Python on Windows after installing requirements.txt.
     python -m pip install -r requirements.txt
     python main.py
 
+## Classroom demonstration
+
+[Group report draft](GROUP_REPORT.md) · [Controls and win conditions](PLAYTEST.txt)
+
+Run `python class_demo.py` for a short offscreen test, or `python main.py` for interactive play. A hosted Colab notebook can show a preview. Use a Windows computer for the interactive demo.
+
+### Course concepts in the game
+
+| Concept | Where to look | What to demonstrate |
+|---|---|---|
+| Conditionals | [Circuit.input](systems/circuit.py) | Mouse input, arrow keys, space and backspace take different branches. Out-of-range moves are ignored. |
+| Loops | [Circuit.touch](systems/circuit.py) | Each step moves one contact closer to the target or exits on a fault. |
+| Names and functions | [Snack.target and Snack.capture](systems/snack.py) | Target selection checks visibility. Capture changes the enemy list and creates the held model. |
+| Classes | [Game](engine/game.py), [Round](systems/round.py), [Snack](systems/snack.py) | A level owns its snack interaction. The game routes Z to that instance. |
+| Comments and readability | [Class demo](class_demo.py) | Function docstrings explain why the tests use isolated settings and simulated inputs. |
+
 ## Windows playtest build
 
 Use 64-bit Python on Windows. The playtest was built with CPython 3.14 and PyInstaller 6.22.3.
