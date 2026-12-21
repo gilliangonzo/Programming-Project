@@ -116,6 +116,7 @@ class Game(ShowBase):
         self.accept("r", self.replay)
         self.accept("escape", self.cancel_task_or_pause)
         for prefix in ("", "shift-", "control-", "shift-control-", "control-shift-"):
+            self.accept(prefix + "z", self.cookie_action)
             self.accept(prefix + "g", self.drop_gift)
             self.accept(prefix + "space", partial(self.task_key, "space"))
             self.accept(prefix + "q", self.toss)
@@ -126,6 +127,10 @@ class Game(ShowBase):
             self.buttonThrowers[0].node().set_modifier_buttons(ModifierButtons())
             self.accept("f", self.toggle_flashlight)
         self.task_mgr.add(self.frame, "house-frame")
+
+    def cookie_action(self):
+        if self.state == "PLAYING" and not self.round.hitstop and not self.dive.phase:
+            self.round.snack.press()
 
     def interact(self):
         if self.ledger.opened:
@@ -267,6 +272,7 @@ class Game(ShowBase):
         self.selection.open()
 
     def load_level(self, level):
+        self.round.snack.clear()
         self.dive.reset()
         self.arrival.stop()
         self.ending.stop()
@@ -495,8 +501,11 @@ class Game(ShowBase):
             # Give dialogue extra reading time while keeping action and clue timing intact.
             scene_dt = min(.1,self.clock.get_dt())
             if self.round.audio.dialogue_line and self.round.audio.dialogue_line.startswith(
-                    ('"', 'YOB:', 'Nick:', 'Paul:', 'Dennis:', 'Sebastian:', 'Seth:')):
-                scene_dt *= .8
+                    ('"', 'Santa:', 'Nick:', 'Paul:', 'Dennis:', 'Sebastian:', 'Seth:')):
+                # The transformation has a continuous score locked to its timeline.
+                if not (self.state=="ENDING" and self.ending.phase=="capture"
+                        and 13<=self.ending.elapsed<13+self.ending.REVEAL):
+                    scene_dt *= .8
         if self.state == "ESCAPING":
             self.round.escape.update(scene_dt)
             return task.cont

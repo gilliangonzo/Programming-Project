@@ -9,6 +9,9 @@ E      Interact              F       Flashlight     Q      Throw ornament
 B      Track next task       Tab     Objectives     Esc    Pause / cancel
 R      Retry                 V       Ability        Space  Vault / winch
 
+Z      Grab a gingerbread man from behind, during an alarm or while stunned.
+       Press Z again to eat it. The crunch attracts Santa.
+
 Walk into doors to push them. Tap E to slam an open door behind you.
 When the third task is complete, return to the foyer. Press Q to throw an
 ornament across the room. Wait for Santa to move, then sprint to the front

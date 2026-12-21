@@ -8,6 +8,7 @@ from ui.hud import card
 from panda3d.core import Mat4, NodePath, Point3, PointLight, Spotlight, Vec3
 
 from entities.player import smooth
+from graphics.impact import Impact
 
 
 class Jumpscare:
@@ -16,6 +17,8 @@ class Jumpscare:
 
     def __init__(self, game):
         self.game = game
+        self.ink = Impact(game)
+        self.last_variant = None
         self.enemy = None
         self.feed = self.freeze = self.frame = None
         self.stage = NodePath("scare-stage")
@@ -35,8 +38,13 @@ class Jumpscare:
         self.boss = enemy is g.round.yob
         self.elapsed = 0
         self.variant = 2 if g.round.basement else randrange(3)
-        if g.player.crouched and not g.round.basement:
-            self.variant = 1
+        if self.boss and not g.round.basement:
+            if self.last_variant is None:
+                self.variant = int(g.player.crouched)
+            else:
+                self.variant = (self.last_variant+1)%3
+            self.last_variant = self.variant
+        self.lift = self.boss and (g.round.basement or self.variant == 1)
         self.stage.reparent_to(g.render)
         self.stage.set_pos(g.render, enemy.node.get_pos(g.render))
         origin = g.camera.get_pos(g.render)
@@ -53,7 +61,7 @@ class Jumpscare:
         self.visual = getattr(enemy, "visual", None)
         if self.visual:
             self.visual.update(0, "attack", 0, 0, 0, 1, immediate=True)
-            self.eyes = self.visual.model.find("**/Yob_Eyes/+GeomNode")
+            self.eyes = self.visual.eyes
             if self.visual.clips["attack"]:
                 actor = self.visual.actor
                 bundle = actor.get_part_bundle("modelRoot")
@@ -89,6 +97,8 @@ class Jumpscare:
             actor.release_joint("modelRoot", name)
         last = actor.get_num_frames(clip) - 1
         progress = 0.44 * smooth(t / 0.49) + 0.32 * smooth((t - 0.49) / 1.18)
+        if self.lift:
+            progress = .21*smooth(t/.53)+.31*smooth((t-.55)/.25)+.17*smooth((t-1.14)/.17)
         actor.pose(clip, last * progress)
         actor.update(force=True)
         for name, (joint, control) in self.controls.items():
@@ -164,6 +174,45 @@ class Jumpscare:
         bite = smooth((t - self.strike + .09) / .09)
         return face, Point3(0, 1.13 + .036 * sin(23 * t) - .09 * bite, 1.45), 0.18
 
+    def snatch(self, t, previous):
+        """Start by the boots, pull the victim up, pause, then drop the lens."""
+        g = self.game
+        audio = g.round.audio
+        for beat, name, volume, pitch in ((.08,"heavy_boot",.82,.72),(.46,"cloth",.74,.76),
+                (.61,"vault_thud",.73,.88),(.79,"pant",.46,.87),
+                (1.15,"jumpscare",.88,.78),(1.26,"snarl",.85,.68),(1.54,"shut",.8,.82)):
+            if previous < beat <= t:
+                audio.play(name,volume=volume,pitch=pitch)
+        rise = smooth((t-.49)/.33)
+        catch = smooth((t-.54)/.2)
+        slam = smooth((t-1.12)/.155)
+        fall = smooth((t-1.29)/.33)
+        lean = smooth(t/.55)
+        sway = sin(pi*rise)
+        tilt = -18*lean+31*rise-32*slam
+        self.enemy.node.set_pos_hpr(0,.13*lean,0,8*(1-rise),-8*lean+6*rise,0)
+        self.attack_pose(t,catch,tilt)
+        low,high = self.eyes.get_tight_bounds(self.stage)
+        face = low+(high-low)*.5
+        focus = face + Vec3(0,0,-.76*(1-lean)-.16*fall)
+        shake = g.settings["shake"]
+        eye = face+Vec3(-.38*(1-rise)+.09*sway+.29*fall,
+                        1.62-.47*lean-.51*rise-.235*slam+.76*fall,
+                        -1.31*(1-rise)+.12*sway+.015-1.36*fall)
+        g.camera.set_pos(self.stage,eye)
+        g.camera.look_at(self.stage,focus)
+        g.camera.set_r(10*(1-rise)+shake*(-14*sway+7*slam+64*fall))
+        g.camLens.set_fov(72+(self.start_fov-62)*(1-lean)-16*rise+11*slam+9*fall)
+        self.key.set_pos(face+Vec3(.39,.68,-.72))
+        self.key.look_at(face)
+        light = .11+.72*rise-.54*smooth((t-.87)/.22)+.98*slam
+        self.key.node().set_color((1.74*light,.89*light,.46*light,1))
+        self.rim.set_pos(face+Vec3(-.62,-.27,.26))
+        self.rim.node().set_color((.36,.95,3.7,1))
+        self.ink.show(1-smooth((abs(t-1.25)-.021)/.041))
+        g.hud.shade.set_color(.32+.43*slam,.03,.08,.94)
+        g.menus.veil.set_color(0,0,0,max(1-smooth(t/.16),smooth((t-1.48)/.18)))
+
     def update(self, dt):
         g = self.game
         previous = self.elapsed
@@ -189,6 +238,7 @@ class Jumpscare:
             audio.play("drop",volume=.65)
             audio.play("cloth",volume=.42,pitch=.8)
         if t >= self.FEED:
+            self.ink.show(0)
             if self.feed is None:
                 self.release()
                 g.menus.veil.hide()
@@ -197,6 +247,9 @@ class Jumpscare:
             if self.frame is None and elapsed>=7.85 and previous>self.FEED+6:
                 self.frame = g.win.get_screenshot()
             self.feed.update(elapsed)
+            return
+        if self.lift and self.visual and self.visual.clips["attack"]:
+            self.snatch(t, previous)
             return
         if previous < self.impact - .06 <= t:
             audio.play("jumpscare", pitch=.88 if self.boss else 1.08)
@@ -232,6 +285,7 @@ class Jumpscare:
         g.menus.veil.set_color(0, 0, 0, smooth((t - 1.35) / .29))
 
     def stop(self):
+        self.ink.show(0)
         self.frame = None
         if self.freeze is not None:
             self.game.menus.result_fade = 0

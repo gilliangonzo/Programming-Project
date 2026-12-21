@@ -28,7 +28,7 @@ class Escape:
         (9.46, "I knew that voice. I had heard those exact words before."),
         (13, "Then I felt his boots beneath the snow."),
         (16.28, "The coal tunnel. It ran all the way from the cellar."),
-        (19.04, 'YOB: "One more for the lift. I saved your place."'),
+        (19.04, 'Santa: "One more for the lift. I saved your place."'),
         (21.6, "The gate was my only lead. I had to find the others."),
     )
 

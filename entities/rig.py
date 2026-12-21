@@ -24,6 +24,14 @@ class Rig:
             self.yob()
         else:
             self.cookie()
+        if not boss:
+            # Batch icing without collapsing articulated joints.
+            for parent, movable in ((self.head,[self.eyes]),(self.body,[self.head,self.hem,*self.limbs])):
+                for part in movable:
+                    part.detach_node()
+                parent.flatten_strong()
+                for part in movable:
+                    part.reparent_to(parent)
         for node in (self.eyes, self.hem, *self.limbs):
             # Batch in joint-local space so flattening preserves the animation pivot.
             transform = node.get_transform()
@@ -97,8 +105,17 @@ class Rig:
 
     def cookie(self):
         h, b = self.head, self.body
-        oval(b, (0, 0, 0.413), (0.174, 0.088, 0.22), dough, 9)
-        oval(h, (0, 0, 0), (0.191, 0.089, 0.174), dough, 11)
+        oval(b, (0, 0, 0.413), (0.174, 0.088, 0.22), dough, 20)
+        jam=surface("candied cherry",(.57,.015,.027),.28)
+        mint=surface("peppermint",(.027,.33,.19),.32)
+        for side in (-1,1):
+            oval(b,(side*.052,.079,.551),(.055,.022,.043),jam,12).set_r(side*19)
+            oval(h,(side*.109,.073,-.016),(.027,.008,.017),jam,12)
+        oval(b,(0,.101,.551),(.027,.018,.027),sugar,12)
+        for i in range(32):
+            a=i*tau/32
+            oval(h,(.152*cos(a),.052,.139*sin(a)),(.017,.012,.017),sugar,8)
+        oval(h, (0, 0, 0), (0.191, 0.089, 0.174), dough, 24)
         for i in range(13):
             a = tau * i / 13
             rod(
@@ -120,7 +137,8 @@ class Rig:
                 sugar,
             )
         for i in range(3):
-            oval(b, (0, 0.086, 0.328 + i * 0.077), (0.024, 0.011, 0.024), sugar)
+            oval(b, (0, 0.086, 0.328 + i * 0.077), (0.027, 0.014, 0.027), mint if i%2 else jam)
+            oval(b,(-.006,.099,.337+i*.077),(.006,.004,.006),sugar,8)
         for s in (-1, 1):
             oval(h, (s * 0.076, 0.079, 0.034), (0.036, 0.019, 0.038), black)
             oval(self.eyes, (s * 0.076, 0.099, 0.034), (0.012,) * 3, coal)

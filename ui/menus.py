@@ -85,6 +85,7 @@ class Menus:
             x, z = 0.14 + (i // 6) * 0.65, 0.03 - (i % 6) * 0.105
             self.text(help_page, key, x, z, 0.043, GOLD)
             self.text(help_page, action, x + 0.174, z, 0.042)
+        self.text(help_page, "Z       Grab / eat gingerbread", .14, -.602, .042, GOLD)
         self.text(help_page, "V       Class Ability", .81, -.704, .045, GOLD)
         self.button(help_page, "BACK", 0.16, -0.704, g.close_settings, 0.054)
         pause = self.page("PAUSED")

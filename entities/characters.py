@@ -211,7 +211,7 @@ class PlayableCharacter:
     ability_cooldown = 1
     ability_short_desc = ""
     poster_caption = ""
-    death_quips = ("The Yob called.", "A cookie called.")
+    death_quips = ("Santa called.", "A cookie called.")
 
     def activate_ability(self, player, game_world) -> tuple[bool, str]:
         return False, "UNAVAILABLE"
@@ -300,6 +300,22 @@ class PlayableCharacter:
             (1.049, .108, .08, 0, .022), (1.063, 0, 0, 0, .022),
         ), self.fabric, shade=fabric_shade)
         self.build_zipper(body)
+        # Contrast piping follows the shoulder and waist of the parka.
+        for z,w,d,y in ((.306,.277,.205,.019),(.836,.333,.214,.042)):
+            _build_swept_tube(body,"bound seam",[
+                (w*cos(i*tau/32),y+d*sin(i*tau/32),z) for i in range(32)
+            ],.009,self.accent,closed=True)
+        for side in SIDES:
+            _build_swept_tube(body,"raglan seam",[
+                (.13*side,-.143,.922),(.20*side,-.139,.835),
+                (.264*side,-.114,.736),(.305*side,-.064,.652)
+            ],.012,self.trim)
+        oval(body,(-.144,-.201,.685),(.059,.014,.061),self.trim,16)
+        for i in range(3):
+            a=i*pi/3
+            _build_swept_tube(body,"snow badge",[
+                (-.144+s*.044*cos(a),-.217,.685+s*.044*sin(a)) for s in SIDES
+            ],.006,self.accent)
         # Raised collar, turned cuffs and pocket welts keep seams visible in silhouette.
         _build_lofted_mesh(body, "storm collar", (
             (.88,0,0,0,0),(.90,.267,.20,0,.024),(.966,.219,.176,0,.018),
@@ -352,6 +368,13 @@ class PlayableCharacter:
                 (.51, .51, .54, 1) if ring < 4 else (.96, .96, 1, 1)
             ))
             boot.set_z(-.505)
+            oval(foot,(0,-.057,-.776),(.137,.17,.019),INK,16)
+            for j in range(3):
+                z=-.715+.025*j
+                _build_swept_tube(foot,"boot lace",[
+                    (-.071,-.176+.02*j,z),(0,-.213+.024*j,z+.006),
+                    (.071,-.176+.02*j,z)
+                ],.008,self.accent)
         head = model.attach_new_node("head")
         head.set_pos(0, -.081, 1.56)
         head.set_scale(.263,.33,.395)
@@ -367,7 +390,9 @@ class PlayableCharacter:
             oval(head, (x,-.327,-.017), (.111,.029,.059), shadow, 20)
             oval(head, (x,-.337,.041), (.115,.034,.023), self.hair, 20).set_r(-side*9)
             oval(eyes, (x,-.352,0), (.075,.019,.026), WHITE, 20)
-            oval(eyes, (x,-.37,0), (.029,.011,.027), INK, 16)
+            oval(eyes, (x,-.37,0), (.031,.011,.027), self.hair, 16)
+            oval(eyes, (x,-.378,0), (.017,.007,.021), INK, 16)
+            oval(head,(side*.389,-.037,-.052),(.032,.039,.060),shadow,12)
             oval(eyes, (x-.009,-.381,.009), (.006,.004,.005), GLINT)
             oval(lids, (x,-.365,0), (.083,.019,.032), self.skin, 16)
             oval(lids, (x,-.384,-.004), (.071,.005,.004), INK)

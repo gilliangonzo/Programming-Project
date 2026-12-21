@@ -690,7 +690,7 @@ class HouseDetails:
         plaque = p.attach_new_node("award")
         plaque.set_pos(1.54, 35.69, 1.66)
         box(plaque, "frame", (0, 0, 0), (1.42, .06, .66), gold)
-        lettering(plaque, "INCIDENT  /  DEC 1984\nYOB", (0, -.04, .03), .093)
+        lettering(plaque, "INCIDENT  /  DEC 1984\nSanta", (0, -.04, .03), .093)
         oval(p, (11, .35, .15), (.135, .054, .14), self.wood)
         for x in (10.955, 11.045):
             oval(p, (x, .401, .15), (.018, .015, .021), coal)

@@ -23,3 +23,7 @@ The game plays trimmed mono PCM extracts at 24 kHz. Original MP4 files are in _t
 - [shut (4.29-5.35s)](https://www.youtube.com/watch?v=6Ur01bT1778) by Feesou — Royalty Free Sound & Music — Door Open and Close - Sound Effect | Non copyright sound effects | FeeSou
 
 The clips above were trimmed, downmixed, resampled, faded and level adjusted for in-game playback.
+
+## Transformation score
+
+- awakening.wav is an original 32-second instrumental cue for the cellar sequence.

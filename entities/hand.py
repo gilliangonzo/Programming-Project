@@ -130,9 +130,13 @@ class Hand:
                             (24,-15,23,12),(16,-3,29,11),(10,6,33,10),
                             (6,12,33,8),(4,16,32,5),(3,18,31,0)], self.skin, Vec3(1,0,0))
         self.thumb.set_color_scale(.52,.44,.41,1)
-        cuff = self.node.attach_new_node("ribbed cuff")
+        cuff = self.make_cuff(self.node)
         cuff.set_pos(.044,-.082,-.036)
         cuff.look_at(.158,-.24,-.11)
+
+    def make_cuff(self, parent):
+        # Batch in wrist space before aiming either sleeve at its elbow.
+        cuff = parent.attach_new_node("ribbed cuff")
         cloth = cuff.attach_new_node("cloth")
         cloth.set_p(-90)
         lathe(cloth, [(0,.027),(0,.038),(.004,.043),(.038,.044),
@@ -140,6 +144,33 @@ class Hand:
         for z in (.006,.011,.016,.021,.026,.031,.036):
             lathe(cloth, [(z,.043),(z+.001,.045),(z+.003,.043)], self.sleeve, 3)
         cuff.flatten_strong()
+        return cuff
+
+    def cookie_grip(self, parent):
+        """Left hand in metres, palm behind the biscuit and thumb crossing its front."""
+        hand = parent.attach_new_node("left grip")
+        hand.set_scale(1/.215)
+        hand.set_pos(-.12,.052,.256)
+        hand.set_color_scale(.52,.44,.41,1)
+        smooth_oval(hand,(-.018,.004,-.008),(.038,.025,.044),self.skin,24)
+        for i,r in enumerate((10,10,9,8)):
+            z=24-17*i
+            reach=34-3*i
+            digit(hand,[(-24,6,z,r),(0,15,z+2,r),(reach-8,13,z,r),
+                        (reach+8,3,z-2,r*.91),(reach+10,-12,z-5,r*.84),
+                        (reach+6,-21,z-7,r*.73),(reach,-24,z-8,0)],
+                  self.skin,Vec3(0,0,1))
+        digit(hand,[(-35,0,-24,18),(-32,-18,-12,16),(-25,-31,0,14),
+                    (-11,-38,9,12),(4,-39,16,11),(15,-38,21,9),(23,-35,24,0)],
+              self.skin,Vec3(0,0,1))
+        wrist=hand.attach_new_node("wrist")
+        wrist.set_pos(-.032,.002,-.034)
+        joint=wrist.attach_new_node("skin")
+        joint.set_p(-90)
+        lathe(joint,[(-.033,.02),(-.014,.031),(.015,.032),(.04,.031)],self.skin)
+        cuff=self.make_cuff(parent)
+        cuff.set_scale(1/.215)
+        return wrist,cuff
 
     def tint(self, character):
         self.skin[0].set_base_color((*character.skin_color, 1))

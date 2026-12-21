@@ -726,12 +726,29 @@ def finish_yard(g):
     assert len(g.menus.objective.node().get_text()) > len(first)
     e.update(4.4)
     assert 0 < e.santa.visual.darkness < 1
+    assert e.performance and not e.furnace.root.is_hidden()
+    visual = e.santa.visual
+    e.update(13+15.5-e.elapsed)
+    assert e.boss.get_z() > .4 and not visual.parts["Horn_L"].is_hidden()
+    half = visual.parts["Horn_L"].get_transform()
+    e.update(13+20.04-e.elapsed)
+    assert half != visual.parts["Horn_L"].get_transform()
+    g.graphicsEngine.render_frame()
+    e.update(13+27.5-e.elapsed)
+    assert e.ink.quad is None and abs(e.boss.get_z()) < .01
+    e.update(13+e.REVEAL+.01-e.elapsed)
+    assert e.performance is None and e.furnace.root.is_hidden()
     e.update(e.CAPTURE-e.elapsed+.001)
     assert g.level==3 and g.state=="PLAYING" and g.floor is g.cellar
     assert not e.cellar.get_parent() and not g.yard.root.get_parent()
     r = g.round
     assert r.active==[r.yob] and r.yob.node.get_parent()==g.cellar.root
-    assert r.yob.visual.actor.find("**/head/iron death mask")
+    visual = r.yob.visual
+    assert visual.path.name == "dark_santa_modular_full.glb"
+    assert all(visual.clips.values())
+    assert visual.parts["Yob_Eyes"].is_hidden() and visual.parts["Yob_Lenses"].is_hidden()
+    assert all(not visual.parts[name].is_hidden() for name in
+               ("Horn_L", "Horn_R", "Eyes", "Chain", "Bell", "Mantle", "Beard_Clumps"))
     p.body.set_pos(0,24,0)
     r.tasks.update(.01,p,True)
     assert not r.tasks.active

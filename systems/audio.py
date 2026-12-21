@@ -353,11 +353,11 @@ class Audio:
                 return
             speaker,sep,words = line.partition(': "')
             if not sep:
-                speaker,words = ("YOB" if line.startswith('"') else hero),line
+                speaker,words = ("Santa" if line.startswith('"') else hero),line
             # One tiny recorded vowel per speaker, with a stable pitch identity.
             sample, self.pitch = {
                 "paul": (0, 1.06), "nick": (3, 1.14), "dennis": (1, .87),
-                "seth": (6, 1.08), "sebastian": (2, 1.03), "yob": (5, .72),
+                "seth": (6, 1.08), "sebastian": (2, 1.03), "santa": (5, .72),
                 "neel": (4, .93),
             }.get(speaker.strip().lower(), (0, .95))
             self.voice = f"voice{sample}"

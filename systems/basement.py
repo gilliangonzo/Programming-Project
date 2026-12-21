@@ -11,12 +11,15 @@ from graphics.morning import Road
 from graphics.starling import spark
 from systems.memories import Scope
 from graphics.cinema import handheld
+from graphics.impact import Impact
+from graphics.furnace import Furnace
+from graphics.awakening import Awakening, ramp
 from world.hardware import BRASS, IVORY, OFF, ON, STEEL
 from world.winter import LAMP, lettering
 
 
 class Ending:
-    REVEAL = 10
+    REVEAL = 32
     CAPTURE = 21 + REVEAL
     DAWN = 9
     DURATION = 24
@@ -24,11 +27,14 @@ class Ending:
     def __init__(self, game):
         self.game = game
         self.active = False
+        self.ink = Impact(game)
         self.road = Road()
         self.cellar = NodePath("coal cellar")
         self.cellar.set_fog_off(6)
         self.cellar.set_light_off(6)
         self.build_cellar()
+        self.furnace = Furnace(self.cellar)
+        self.performance = None
 
     def build_cellar(self):
         root = self.cellar
@@ -108,7 +114,17 @@ class Ending:
             root.set_light(lamp,7)
         self.motes = [spark(root) for _ in range(25)]
 
+    def end_reveal(self):
+        self.ink.show(0)
+        if self.performance is not None:
+            self.performance.release()
+            self.performance = None
+            self.red.set_y(-3.65)
+            self.furnace.root.hide()
+            self.game.round.audio.stop("awakening")
+
     def stop(self):
+        self.end_reveal()
         if not self.active:
             return
         g = self.game
@@ -164,10 +180,10 @@ class Ending:
         g.camera.look_at(g.render, Vec3(*target))
         g.camLens.set_fov(fov)
         t = self.elapsed
-        impacts = (2.23,5.32,12.92,17.32,19.64) if self.phase=="capture" else (1.53,3.24)
+        impacts = (2.23,5.32,12.92,33.05,39.4) if self.phase=="capture" else (1.53,3.24)
         kick = sum(sin((t-beat)*38)*(1-smooth((t-beat)/.34))
                    for beat in impacts if 0<t-beat<.34)
-        handheld(g,t,.78 if 5.8<t<9.95 else .19,kick)
+        handheld(g,t,.78 if 5.8<t<9.95 else .19,kick*g.settings["shake"])
 
     def monster(self, dt, pos, heading, state):
         boss = self.santa
@@ -200,7 +216,7 @@ class Ending:
             line = "My own voice. Coming from his mouth."
         else:
             self.camera((-35.27,1.26,1.49-.32*grab),(-33.87,2,1.88),62+13*grab)
-            line = 'YOB: "I needed all five. Now I have you."'
+            line = 'Santa: "I needed all five. Now I have you."'
         g.yard.snow.set_pos(g.camera.get_pos(g.render))
         g.yard.update(g.yard.time+t)
         return line
@@ -221,38 +237,85 @@ class Ending:
     def reveal(self, u, dt):
         g = self.game
         self.scope.label.node().set_text("00:04    /    THE FIFTH VOICE")
-        power = smooth((u-2.82)/3.16)
-        recoil = smooth((u-2.51)/1.18)*(1-smooth((u-4.22)/.38))
-        strike = smooth((u-6.32)/.36)*(1-smooth((u-6.83)/.72))
-        v = self.santa.visual
-        if v:
-            v.transform(power)
-        self.monster(dt,(-.22,-1.3+.27*strike,0),4*sin(u*2)*recoil,
-                     "stun" if 2.8<u<4.26 else "idle")
-        self.boss.set_p(-11*recoil-5*strike)
-        self.boss.set_r(4*recoil*sin(u*14))
-        # The lift light dies first. The furnace catches behind the silhouette.
-        fire = smooth((u-3.81)/.61)
-        self.key.node().set_color(Vec4(3.9,2.9,1.96,1)*(1-.97*smooth((u-1.9)/1.4)+.34*fire))
-        self.red.node().set_color((2+fire*(19+3*sin(u*11)),.34+.63*fire,.09,1))
+        if self.performance is None:
+            self.performance=Awakening(self.santa.visual)
+        self.performance.pose(u)
+        # A gradual loss of gravity. The body recoils into the corridor, hangs
+        # above the stones and returns to the same floor mark under its own weight.
+        lift=ramp(u,8.2,15.5)*(1-ramp(u,24.8,26.4))
+        drift=ramp(u,7,14)*(1-ramp(u,24.3,30.3))
+        rupture=ramp(u,19.8,20.56)
+        recoil=sin(pi*rupture)
+        y=-1.3-2.03*drift
+        z=lift*(.55+.038*sin(2.5*u))+.16*recoil
+        origin=Vec3(-.22,y,z)
+        self.boss.set_pos_hpr(origin,Vec3(-7*sin(u*.87)*lift,0,2*sin(u*1.3)*lift))
+        eye_part=self.santa.visual.eyes
+        low,high=eye_part.get_tight_bounds(g.render)
+        eyes=low+(high-low)*.5
+        charge=ramp(u,5.2,17.7)
+        hush=ramp(u,18.1,19.54)*(1-ramp(u,19.95,20.42))
+        burst=ramp(u,19.85,20.36)
+        energy=charge*(1-.96*hush)*(1-ramp(u,22.2,27.6))
+        after=ramp(u,24,30.5)
+        self.red.set_y(y-2.35)
+        key=1-.88*ramp(u,2.7,7.1)+.21*charge+.35*after
+        self.key.node().set_color((key*3.5,key*(2.43-charge),key*(1.7+charge),1))
+        self.red.node().set_color((2.7+energy*(7+26*burst)+5*after,.31+energy*(.6+3*burst),
+                                   .19+energy*(19-18*burst),1))
         for i,m in enumerate(self.motes):
-            h = (i*.381+u*.62)%2.86
-            m.set_pos(-.22+(1.74-.42*h)*sin(i*4.8+u),-1.75+.53*sin(i),.16+h)
-            m.set_scale(.018*fire*sin(pi*h/2.86))
-        if u<2.6:
-            d = smooth(u/2.6)
-            self.camera((1.24-.69*d,.14,1.12+.43*d),(-.22,-1.27,1.65),57-10*d)
-            return f'{self.hero}: "YOB? Can you hear me?"'
-        if u<4.32:
-            self.camera((-1.69,-.53,.82-.19*recoil),(-.19,-1.28,1.5),61)
-            return 'YOB: "Don’t let me answer."'
-        if u<6.64:
-            d = smooth((u-4.32)/2.32)
-            self.camera((-.64+.79*d,.14,1.69+.15*d),(-.22,-1.22,1.76),61-8*d)
-            return ""
-        d = smooth((u-6.64)/3.36)
-        self.camera((-.22,.21,1.17+.52*d),(-.22,-1.24,1.79),63-28*d)
-        return 'YOB: "He can hear you. He just can’t answer."'
+            seed=i*.618%1
+            h=(i*.381+u*.38+charge*1.75+burst*.63)%3.45
+            a=i*4.8+u*.74
+            radius=.77+seed*.84+1.65*recoil
+            m.set_pos(-.22+radius*sin(a),y+radius*.49*sin(a+1.57),.09+h)
+            m.set_scale((.009+.024*energy)*sin(pi*h/3.45))
+        self.ink.show(1-ramp(abs(u-20.04),.03,.085))
+        line=""
+        # Cuts follow the hand, the loss of gravity, horn growth and the gaze.
+        if u<4.3:
+            d=ramp(u,0,4.3)
+            self.camera((.91-.71*d,.19-.32*d,1.26+.55*d),eyes+Vec3(0,0,-.14+.14*d),60-21*d)
+            line=f'{self.hero}: "Santa? Can you hear me?"'
+        elif u<8.4:
+            d=ramp(u,4.3,8.4)
+            self.camera((-1.58+.74*d,-.32+.38*d,1.32+.42*d),
+                        eyes+Vec3(-.13*(1-d),0,-.13*(1-d)),56-15*d)
+            line='Santa: "When I stop talking... cover your ears."'
+        elif u<13.5:
+            d=ramp(u,8.4,13.5)
+            self.camera((1.92-1.67*d,.14,.21+.59*d),
+                        origin+Vec3(0,0,.27+.93*d),63+14*d)
+            if u>9.6:
+                line=f'{self.friends[0]}: "His feet. Look at his feet."'
+        elif u<18.7:
+            d=ramp(u,13.5,18.7)
+            angle=-1.09+1.32*d
+            distance=1.87-.56*d
+            self.camera((-.22+distance*sin(angle),y+distance*sin(angle+pi/2),eyes.z+.31-.48*d),
+                        eyes+Vec3(0,0,.102),62+5*d)
+        elif u<20:
+            d=ramp(u,18.7,20)
+            self.camera((eyes.x+.025,eyes.y+.63-.09*d,eyes.z+.026),eyes,43-8*d)
+        elif u<25.4:
+            d=ramp(u,20,25.4)
+            pull=ramp(u,20,21.46)
+            self.camera((-.22+.86*sin(d*pi),-.91+1.09*pull,1.43-1.09*pull+.72*d),
+                        origin+Vec3(0,0,1.39-.43*pull+.23*d),65+22*pull-12*d)
+        elif u<27.15:
+            d=ramp(u,25.4,27.15)
+            self.camera((.67-.26*d,y+1.76,.15),origin+Vec3(0,.03,.22+.15*d),52)
+        else:
+            d=ramp(u,27.15,32)
+            self.camera((-.65+.47*d,y+1.88-.84*d,eyes.z-.49+.52*d),eyes,61-26*d)
+            if u>27.72:
+                line='Santa: "He can hear you. He just can’t answer."'
+        hit=sin(42*u)*(recoil*.78+.47*(1-ramp(abs(u-26.4),0,.4)))
+        shake=(hit+energy*.13*sin(23*u))*g.settings["shake"]
+        g.camera.set_pos(g.camera,shake*.039,0,shake*.026)
+        g.camera.set_r(g.camera.get_r()+shake*1.65)
+        self.furnace.update(g,u,origin,energy,burst)
+        return line
 
     def cellar_shot(self, t, dt):
         g = self.game
@@ -273,6 +336,7 @@ class Ending:
             if reveal:
                 t = 13
             elif t >= 13+self.REVEAL:
+                self.end_reveal()
                 t -= self.REVEAL
                 if self.santa.visual:
                     self.santa.visual.transform(1)
@@ -293,7 +357,7 @@ class Ending:
                 return self.reveal(self.elapsed-13,dt)
             if t<9.95:
                 self.camera((1.78,y+3.48,1.26),(.04,y+.39,1.43),59)
-                return 'YOB: "It took me a week to learn your voice."'
+                return 'Santa: "It took me a week to learn your voice."'
             if t<13.34:
                 self.camera((-.51,3.36,1.58),(0,-.43,1.42),68)
                 return f'{self.friends[0]}: "{self.hero}! Get inside!"'
@@ -324,7 +388,7 @@ class Ending:
             return f'{self.friends[-1]}: "Shut it! He’s right behind you!"'
         if t<3.24:
             self.camera((-.57,1.27,1.3),(.04,-1,1.74),67)
-            return 'YOB: "Everyone here? Say your names."'
+            return 'Santa: "Everyone here? Say your names."'
         if t<5.86:
             self.camera((1.66,-1.94,1.21+.62*z),(.17,1.51,1.24+z),62)
             return f'{self.hero}: "Don’t answer. That’s how he gets your voice."'
@@ -347,11 +411,11 @@ class Ending:
             beats = ((.1,"gate_grind"),(2.23,"door_slam"),(3.9,"heavy_boot"),
                      (4.52,"yob_growl"),(5.32,"vault_thud"),(6.68,"heavy_boot"),
                      (7.53,"heavy_boot"),(8.42,"heavy_boot"),(8.96,"gate_grind"),
-                     (11.65,"vault_thud"),(12.92,"door_slam"),(15.7,"house_creak"),
-                     (16.57,"yob_growl"),(17.32,"door_break"),(18.1,"gate_grind"),
-                     (19.64,"heavy_boot"),(21.5,"yob_laugh"),(18.95+self.REVEAL,"gate_grind"))
-            fade = max(1-smooth((abs(t-5.76)-.24)/.46),smooth((t-self.REVEAL-20.31)/.69),
-                       .94*(1-smooth(abs(t-17.32)/.21)))
+                     (11.65,"vault_thud"),(12.92,"door_slam"),(13,"awakening"),
+                     (18.3,"house_creak"),(22.65,"rattle"),(29.4,"yob_growl"),
+                     (33.04,"door_break"),(33.23,"snarl"),(39.4,"heavy_boot"),
+                     (40.32,"yob_laugh"),(18.95+self.REVEAL,"gate_grind"))
+            fade = max(1-smooth((abs(t-5.76)-.24)/.46),smooth((t-self.REVEAL-20.31)/.69))
         else:
             if t>=17:
                 if not self.report_started:

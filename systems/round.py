@@ -21,6 +21,8 @@ from ui.round import RoundUI
 class Round:
     def __init__(self, game, assets, shared=None):
         self.game = game
+        from systems.snack import Snack
+        self.snack = Snack(self)
         self.outdoors = getattr(game.floor, "outdoors", False)
         self.basement = getattr(game.floor, "basement", False)
         self.audio = shared.audio if shared else Audio(game, assets / "audio")
@@ -108,7 +110,7 @@ class Round:
                      "Four voices on the intercom.   Turn the north winch.",
                      'Intercom: "We made it. Come to the north gate."')
         else:
-            lines = ("The floorboards groan. YOB heard that.",
+            lines = ("The floorboards groan. Santa heard that.",
                      "The hall clock ticks for the first time since 1984.",
                      'He guards the front door. Remember the glass. Throw it with Q!')
         game.ledger.guide.tell(lines[count-1], 4)
@@ -323,6 +325,7 @@ class Round:
         elif not self.outdoors:
             game.floor.decor.update(self.tasks.saved, self.stage, self.elapsed, self.tasks.switches,
                                     self.tasks.needle if self.tasks.active == "T1" else 0)
+        self.snack.update(dt)
         self.ui.update(self.tasks, self.sabotage.progress, self.gift.carried)
         game.hud.objectives.update()
         if won:
@@ -419,6 +422,7 @@ class Round:
             self.next_portrait = self.elapsed + 1/14
 
     def finish(self, enemy):
+        self.snack.clear()
         self.finished = True
         self.audio.danger(0,10)
         self.game.ledger.guide.reset()
@@ -470,6 +474,7 @@ class Round:
         return "B" if hits <= 2 else "C" if hits <= 4 else "D"
 
     def reset(self):
+        self.snack.clear()
         self.scare.stop()
         self.escape.stop()
         self.next_portrait = 0
@@ -520,7 +525,7 @@ class Round:
             self.glint.hide()
             game.floor.reset_weather()
             game.floor.facade.show()
-            game.hud.notice.node().set_text("THE FROZEN GROUNDS   /   E to dive into snow before YOB sees you")
+            game.hud.notice.node().set_text("THE FROZEN GROUNDS   /   E to dive into snow before Santa sees you")
             self.warning = 3.5
             self.active = [self.yob, self.enemies[1]]
             game.player.body.set_pos_hpr(4, 2, 0, 90, 0, 0)
