@@ -57,3 +57,8 @@ NOT done yet (honest list; items about the mask and flat colours are obsolete)
 - Red wool (coat, hat, boots' trousers, cape) hue-shifted to deep purple. Skin, beard, fur trim, brass and leather untouched; eyes stay ember orange.
 - New textures: textures/Yob_body_basecolor_purple.png, textures/Yob_head_basecolor_purple.png (hue-shifted copies of the originals; originals untouched), DS_Outfit_basecolor.png recoloured in place.
 - Both GLBs re-exported (18,382 / 40,757 tris, 5 clips). Previews: prev_purple_head.png, prev_purple_body.png.
+## Panda3D test (2026-12-20)
+Tested with Panda3D 1.10.16 + panda3d-gltf 1.3.0 + simplepbr 0.13.1 (offscreen, Mesa D3D12 / GL 4.6).
+- Both GLBs load, render with textures under simplepbr, and expose all 5 clips (idle 90f, walk 41f, chase 21f, stun 30f, attack 45f). The attack pose visibly differs from idle, so skinning plays. Model height measures 1.95 m (full) / 1.951 m (18k).
+- FOUND: the Blender project has 8 leftover empty scenes, so the exporter writes empty glTF scenes and panda3d-gltf 1.3.0 crashes with KeyError 'nodes'. The original the_yob.glb has the same problem (4 empty scenes). Both dark_santa GLBs were post-processed to drop the empty scenes (only the TheYob scene remains). Re-exporting from Blender reintroduces them: delete the empty scenes first, or strip them again.
+- Not tested: the real game's loader (no model-loading code exists in the repo yet), LOD swapping by distance, performance.
