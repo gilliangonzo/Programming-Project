@@ -461,6 +461,7 @@ class PlayableCharacter:
         """Optional hook for extra clothing or equipment."""
 
 
+# Written by Paul.
 class Paul(PlayableCharacter):
     """Scout with round spectacles and a wavy mod cut."""
     name, role = "Paul", "Scout"
@@ -505,6 +506,7 @@ class Paul(PlayableCharacter):
         return rate * self.flashlight_drain_multiplier
 
 
+# Written by Seth.
 class Seth(PlayableCharacter):
     """Mechanic with symmetrical curtain bangs."""
     name, role = "Seth", "Mechanic"
@@ -539,6 +541,7 @@ class Seth(PlayableCharacter):
         return window * (1 + self.task_tolerance_bonus)
 
 
+# Written by Sebastian.
 class Sebastian(PlayableCharacter):
     """Sneaker with close cropped sides and a compact curly crown."""
     name, role = "Sebastian", "Sneaker"
@@ -575,6 +578,7 @@ class Sebastian(PlayableCharacter):
 
 
 
+# Written by Nick.
 class Nick(PlayableCharacter):
     """Distractor with a narrower jaw, raised brows and windblown hair."""
     name, role = "Nick", "Distractor"
@@ -623,6 +627,7 @@ class Nick(PlayableCharacter):
         _build_lofted_mesh(head, "face-shell", self.face_rings, self.skin, 36, shape=brow)
 
 
+# Written by Dennis.
 class Dennis(PlayableCharacter):
     """Hauler with a chestnut fringe and a compact pack."""
     name, role = "Dennis", "Hauler"
